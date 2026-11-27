@@ -1,5 +1,5 @@
 import { Modal } from '../../components/ui/dialog';
-import { notify, LoadingSkeleton } from '../../components/ui/feedback';
+import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { taskApi } from '../../lib/api';
@@ -28,12 +28,15 @@ export default function MyTasksPage() {
   const [selectedTask, setSelectedTask] = useState(null);
   const [newComment, setNewComment] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  // Same numbers as the Today page, so both screens agree.
+  const [todayProgress, setTodayProgress] = useState(null);
 
   const fetchTasks = async () => {
     try {
       setLoading(true);
-      const res = await taskApi.myTasks();
+      const [res, today] = await Promise.all([taskApi.myTasks(), taskApi.myToday()]);
       setTasks(res.data);
+      setTodayProgress(today.data?.progress || null);
     } catch (err) {
       console.error(err);
     } finally {
@@ -54,7 +57,13 @@ export default function MyTasksPage() {
     setSearchParams({}, { replace: true });
   }, [tasks, searchParams, setSearchParams]);
 
-  const handleStatusChange = async (assignmentId, newStatus) => {
+  const handleStatusChange = async (assignmentId, newStatus, taskTitle, currentStatus) => {
+    if (newStatus === currentStatus) return;
+    const label = (s) => String(s).replace('_', ' ').toLowerCase();
+    const confirmed = await confirmDialog(
+      `Change ${taskTitle ? `"${taskTitle}" ` : 'this task '}from ${label(currentStatus || 'current')} to ${label(newStatus)}?`
+    );
+    if (!confirmed) return;
     try {
       setUpdatingStatus(true);
       await taskApi.updateStatus(assignmentId, newStatus);
@@ -166,29 +175,26 @@ export default function MyTasksPage() {
         </div>
       </div>
 
-      {/* Today's progress: how many of today's tasks are done.
-          Cancelled tasks are excluded from the count. */}
-      {(() => {
-        const today = localDateStr();
-        const todays = tasks.filter((t) => t.task?.task_date === today);
-        const countable = todays.filter((t) => t.assignment_status !== 'CANCELLED');
-        const done = countable.filter((t) => t.assignment_status === 'COMPLETED').length;
-        if (countable.length === 0) return null;
-        const pct = Math.round((done / countable.length) * 100);
-        return (
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs mb-2">
-              <span className="font-semibold text-slate-800">Today's progress</span>
-              <span className="text-slate-500">
-                <span className="font-bold text-slate-900">{done}</span> of {countable.length} done
-              </span>
-            </div>
-            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-              <div className={`h-full rounded-full transition-all ${pct === 100 ? 'bg-emerald-500' : 'bg-brand'}`} style={{ width: `${pct}%` }} />
-            </div>
+      {/* Today's progress, taken from the same endpoint Today uses, so the two
+          pages can never report different numbers for the same day. */}
+      {todayProgress && todayProgress.total > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs mb-2">
+            <span className="font-semibold text-slate-800">Today's progress</span>
+            <span className="text-slate-500">
+              <span className="font-bold text-slate-900">{todayProgress.done}</span> of {todayProgress.total} done
+            </span>
           </div>
-        );
-      })()}
+          <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                todayProgress.done === todayProgress.total ? 'bg-emerald-500' : 'bg-brand'
+              }`}
+              style={{ width: `${Math.round((todayProgress.done / todayProgress.total) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Task Cards Grid */}
       {loading ? (
@@ -252,27 +258,27 @@ export default function MyTasksPage() {
                       {source.key === 'recurring' ? '↻ ' : source.key === 'reassigned' ? '↺ ' : ''}
                       {source.label}
                     </span>
-                    {source.key === 'assigned' && (
-                      <span className="text-[10px] text-slate-500 truncate">
-                        by {item.assigned_by?.first_name || task.creator?.first_name || '—'}
-                      </span>
-                    )}
+                    {/* The assigner is named on the full line below; no need to repeat it here. */}
                   </div>
                   <p className="text-xs text-slate-500 mt-1 line-clamp-3 leading-relaxed">
                     {task.description}
                   </p>
 
                   <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap gap-y-2 text-xs text-slate-500">
-                    <div className="w-full flex items-center gap-1.5">
-                      <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
-                      <span className="truncate">
-                        Assigned by{' '}
-                        <span className="font-semibold text-slate-700">
-                          {item.assigned_by?.first_name || task.creator?.first_name}{' '}
-                          {item.assigned_by?.last_name || task.creator?.last_name}
+                    {/* The assigner is already shown by the source chip above; only
+                        show this line for tasks a person actually assigned. */}
+                    {source.key !== 'recurring' && (
+                      <div className="w-full flex items-center gap-1.5">
+                        <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span className="truncate">
+                          Assigned by{' '}
+                          <span className="font-semibold text-slate-700">
+                            {item.assigned_by?.first_name || task.creator?.first_name}{' '}
+                            {item.assigned_by?.last_name || task.creator?.last_name}
+                          </span>
                         </span>
-                      </span>
-                    </div>
+                      </div>
+                    )}
                     {task.project && (
                       <div className="w-full flex items-center gap-1.5 text-brand font-medium truncate">
                         <Layers className="w-3.5 h-3.5 flex-shrink-0" />
@@ -302,7 +308,7 @@ export default function MyTasksPage() {
                   <select
                     value={item.assignment_status}
                     disabled={updatingStatus}
-                    onChange={(e) => handleStatusChange(item.assignment_id, e.target.value)}
+                    onChange={(e) => handleStatusChange(item.assignment_id, e.target.value, task.title, item.assignment_status)}
                     className="text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
                   >
                     {STATUS_OPTIONS.map((st) => (
@@ -393,7 +399,7 @@ export default function MyTasksPage() {
                     <button
                       key={st}
                       disabled={updatingStatus}
-                      onClick={() => handleStatusChange(selectedTask.assignment_id, st)}
+                      onClick={() => handleStatusChange(selectedTask.assignment_id, st, selectedTask.task.title, selectedTask.assignment_status)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                         selectedTask.assignment_status === st
                           ? 'bg-brand text-white shadow-sm'

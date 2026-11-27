@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { taskApi, attendanceApi } from '../../lib/api';
-import { notify, LoadingSkeleton } from '../../components/ui/feedback';
+import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
+import TaskDetailsModal from '../../components/ui/task-details-modal';
 import { Clock, Repeat, User, CalendarCheck, CheckCircle2 } from 'lucide-react';
 
 // The Today tab: a timeline of today's tasks, recurring and assigned, with
@@ -21,12 +21,13 @@ const statusClass = (status) =>
     : 'bg-slate-100 text-slate-600 border-slate-200';
 
 export default function TodayPage() {
-  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [marking, setMarking] = useState(false);
   const [tab, setTab] = useState('recurring');
   const [savingId, setSavingId] = useState(null);
+  // The task shown in the popup. Opened in place: no navigation away from Today.
+  const [opened, setOpened] = useState(null);
 
   const load = async () => {
     try {
@@ -60,6 +61,13 @@ export default function TodayPage() {
   // the server refuses, so the screen never claims something that did not happen.
   const changeStatus = async (task, status) => {
     if (status === task.status) return;
+
+    const label = (s) => String(s).replace('_', ' ').toLowerCase();
+    const confirmed = await confirmDialog(
+      `Change "${task.title}" from ${label(task.status)} to ${label(status)}?`
+    );
+    if (!confirmed) return; // the dropdown snaps back on its own, see `value` below
+
     const previous = task.status;
     setSavingId(task.assignment_id);
     setData((d) => ({
@@ -91,7 +99,7 @@ export default function TodayPage() {
   const pct = data.progress.total ? Math.round((data.progress.done / data.progress.total) * 100) : 0;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Today</h1>
@@ -157,17 +165,19 @@ export default function TodayPage() {
           {shown.map((t) => (
             <div
               key={t.assignment_id}
-              onClick={() => navigate(`/employee/tasks?open=${t.task_id}`)}
-              className={`flex items-stretch gap-4 p-4 hover:bg-slate-50 transition cursor-pointer ${
+              onClick={() => setOpened(t)}
+              className={`flex flex-wrap sm:flex-nowrap items-stretch gap-3 sm:gap-4 p-4 hover:bg-slate-50 transition cursor-pointer ${
                 t.status === 'COMPLETED' ? 'bg-emerald-50/40' : ''
               }`}
             >
-              <div className="w-16 flex-shrink-0 text-right">
+              <div className="w-12 sm:w-16 flex-shrink-0 text-right">
                 <p className="text-xs font-bold text-slate-900">{t.start_time || '—'}</p>
                 <p className="text-[10px] text-slate-400">{t.end_time || ''}</p>
               </div>
-              <div className={`w-0.5 rounded ${tab === 'recurring' ? 'bg-violet-300' : t.overdue || t.missed ? 'bg-red-400' : 'bg-brand/40'}`} />
-              <div className="flex-1 min-w-0">
+              {/* The spine. bg-brand/40 does not exist in the built CSS (brand is now
+                  a CSS variable), so a plain token class is used instead. */}
+              <div className={`w-0.5 rounded ${tab === 'recurring' ? 'bg-violet-300' : t.overdue || t.missed ? 'bg-red-400' : 'bg-slate-300'}`} />
+              <div className="flex-1 min-w-0 basis-[calc(100%-4rem)] sm:basis-auto">
                 <p className={`text-sm font-semibold truncate ${t.status === 'COMPLETED' ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
                   {t.title}
                 </p>
@@ -186,19 +196,24 @@ export default function TodayPage() {
                   )}
                 </p>
               </div>
-              {/* Status dropdown: the same control used on My Tasks. Stops the row
-                  click so changing status never opens the task. */}
-              <div className="self-center flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+              {/* Status dropdown. Neutral surface + visible caret so it reads as a
+                  control; the status colour lives in the small chip beside it. */}
+              <div
+                className="self-center flex-shrink-0 flex flex-col items-end gap-1 w-full sm:w-auto mt-2 sm:mt-0"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${statusClass(t.status)}`}>
+                  {t.status.replace('_', ' ')}
+                </span>
                 <select
                   value={t.status}
                   disabled={savingId === t.assignment_id || t.status === 'CANCELLED'}
                   onChange={(e) => changeStatus(t, e.target.value)}
                   title={t.status === 'MISSED' ? 'Missed at the cutoff — you can still mark it done now.' : 'Change status'}
-                  className={`text-[10px] font-bold px-2 py-1 rounded-lg border focus:outline-none focus:ring-1 focus:ring-brand disabled:opacity-70 ${statusClass(t.status)}`}
+                  className="text-[11px] w-full sm:w-32 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-brand disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {/* MISSED has no option of its own: it is a past fact, not a choice.
-                      It stays visible until the person picks a real status. */}
-                  {t.status === 'MISSED' && <option value="MISSED" disabled>MISSED</option>}
+                  {/* MISSED is a past fact, not a choice: shown, but not selectable. */}
+                  {t.status === 'MISSED' && <option value="MISSED" disabled>Missed</option>}
                   {STATUS_OPTIONS.map((s) => (
                     <option key={s} value={s}>{s.replace('_', ' ')}</option>
                   ))}
@@ -212,6 +227,15 @@ export default function TodayPage() {
       <p className="text-[11px] text-slate-500 flex items-center gap-1">
         <Clock className="w-3 h-3" /> Change status here, or click a row to open the task.
       </p>
+
+      {/* Details open in a popup, so the day view is never left behind. */}
+      {opened && (
+        <TaskDetailsModal
+          assignment={opened}
+          onClose={() => setOpened(null)}
+          onChanged={load}
+        />
+      )}
     </div>
   );
 }

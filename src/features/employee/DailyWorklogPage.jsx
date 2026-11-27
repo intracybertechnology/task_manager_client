@@ -237,7 +237,7 @@ export default function DailyWorklogPage() {
     report?.worklogs?.reduce((sum, entry) => sum + entry.duration_minutes, 0) || 0;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-7xl mx-auto space-y-6">
       <SubmitReminder reminder={reminder} />
 
       {/* Pre-fill from today's completed tasks */}
