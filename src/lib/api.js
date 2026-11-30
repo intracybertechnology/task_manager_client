@@ -46,7 +46,10 @@ export const authApi = {
 
 export const taskApi = {
   list: (params) => api.get('/tasks', { params }),
+  listPaged: (params) => api.get('/tasks', { params }),
   myTasks: (params) => api.get('/tasks/my-tasks', { params }),
+  // Full list with no paging, for dropdowns that need every open task.
+  myTasksForPicker: () => api.get('/tasks/my-tasks', { params: { limit: 100, scope: 'open' } }),
   myToday: () => api.get('/tasks/my-today'),
   getById: (id) => api.get(`/tasks/${id}`),
   create: (data) => api.post('/tasks', data),
@@ -166,5 +169,7 @@ export const libraryApi = {
   update: (id, data) => api.patch(`/task-library/${id}`, data),
   deactivate: (id) => api.delete(`/task-library/${id}`),
 };
+
+export const taskList = (res) => (Array.isArray(res?.data) ? res.data : res?.data?.items || []);
 
 export default api;

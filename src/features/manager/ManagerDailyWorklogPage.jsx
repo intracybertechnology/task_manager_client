@@ -1,7 +1,7 @@
 import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import React, { useState, useEffect } from 'react';
-import { worklogApi, taskApi, projectApi } from '../../lib/api';
+import { worklogApi, taskApi, projectApi, taskList } from '../../lib/api';
 import { formatMinutes, localDateStr } from '../../lib/utils';
 import { SubmitReminder } from '../../components/ui/submit-reminder';
 import {
@@ -41,14 +41,14 @@ export default function ManagerDailyWorklogPage() {
       const [todayReport, cats, tasks, projs, reminderRes] = await Promise.all([
         worklogApi.getTodayDraft(),
         worklogApi.getCategories(),
-        taskApi.myTasks(),
+        taskApi.M(),
         projectApi.list(),
         worklogApi.getReminder(),
       ]);
       setReminder(reminderRes.data);
       setReport(todayReport.data);
       setCategories(cats.data);
-      setMyTasks(tasks.data);
+      setMyTasks(taskList(tasks));
       setProjects(projs.data);
       if (cats.data.length > 0) setSelectedCategoryId(cats.data[0].id);
     } catch (err) {

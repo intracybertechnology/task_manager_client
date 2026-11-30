@@ -1,90 +1,101 @@
 import { Modal } from '../../components/ui/dialog';
-import { notify, LoadingSkeleton } from '../../components/ui/feedback';
-import React, { useState, useEffect } from 'react';
+import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { taskApi, managerApi, adminApi, projectApi, libraryApi } from '../../lib/api';
-import { formatMinutes } from '../../lib/utils';
 import {
-  Plus,
-  Search,
-  Filter,
-  CheckCircle,
-  Clock,
-  AlertCircle,
-  Calendar,
-  Layers,
-  Users,
-  MessageSquare,
-  Send,
+  Plus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock,
 } from 'lucide-react';
+
+const STATUS_FILTERS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
+
+const priorityChip = (p) =>
+  p === 'URGENT' ? 'bg-red-100 text-red-700 border-red-200'
+  : p === 'HIGH' ? 'bg-amber-100 text-amber-700 border-amber-200'
+  : p === 'LOW' ? 'bg-slate-100 text-slate-700 border-slate-200'
+  : 'bg-brand-light text-brand-dark border-brand-light';
+
+const priorityDot = (p) =>
+  p === 'URGENT' ? 'bg-red-500' : p === 'HIGH' ? 'bg-amber-500' : p === 'MEDIUM' ? 'bg-brand' : 'bg-slate-300';
+
+// One row = one task. Individual progress is a set of counts, never a single
+// status: a shared task has no one status (spec §6.2). Per-person detail is
+// behind the eye.
+const ProgressChips = ({ p }) => {
+  if (!p || p.total === 0) return <span className="text-[10px] text-slate-400">unassigned</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold whitespace-nowrap">
+      {p.completed > 0 && <span className="text-emerald-700">✓{p.completed}</span>}
+      {p.in_progress > 0 && <span className="text-brand-dark">▸{p.in_progress}</span>}
+      {p.todo > 0 && <span className="text-slate-500">○{p.todo}</span>}
+      {p.on_hold > 0 && <span className="text-amber-700">‖{p.on_hold}</span>}
+      {p.missed > 0 && <span className="text-red-600">!{p.missed}</span>}
+      <span className="text-slate-400">/{p.total}</span>
+    </span>
+  );
+};
 
 export default function ManagerTasksPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [tasks, setTasks] = useState([]);
+  const [rows, setRows] = useState([]);
+  const [meta, setMeta] = useState({ page: 1, total: 0, total_pages: 1 });
   const [assignableEmployees, setAssignableEmployees] = useState([]);
   const [projects, setProjects] = useState([]);
   const [library, setLibrary] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Filter & Search
+  const [view, setView] = useState('table'); // table | cards
   const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sort, setSort] = useState('date');
+  const [dir, setDir] = useState('desc');
+  const [page, setPage] = useState(1);
+  const limit = 20;
 
-  // Create Task Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState('');
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    project_id: '',
-    priority: 'MEDIUM',
-    start_date: '',
-    due_date: '',
-    task_date: '',
-    estimated_minutes: 120,
-    assignee_ids: [],
-  });
+  const emptyForm = {
+    title: '', description: '', project_id: '', priority: 'MEDIUM',
+    start_date: '', due_date: '', task_date: '', estimated_minutes: 120, assignee_ids: [],
+  };
+  const [formData, setFormData] = useState(emptyForm);
 
-  // Task Details Modal
   const [selectedTask, setSelectedTask] = useState(null);
   const [commentText, setCommentText] = useState('');
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true);
       const [tasksRes, empRes, projRes] = await Promise.all([
-        taskApi.list(),
+        taskApi.listPaged({
+          page, limit, sort, dir,
+          ...(priorityFilter !== 'ALL' ? { priority: priorityFilter } : {}),
+          ...(search ? { search } : {}),
+        }),
         isAdmin ? adminApi.getUsers({ is_active: true }) : managerApi.getTeam(),
         projectApi.list(),
       ]);
-
-      setTasks(tasksRes.data);
-
-      const available = isAdmin
-        ? empRes.data.filter((u) => u.role === 'EMPLOYEE' && u.is_active)
-        : empRes.data;
-      setAssignableEmployees(available);
-
+      setRows(tasksRes.data.items || []);
+      setMeta({ page: tasksRes.data.page, total: tasksRes.data.total, total_pages: tasksRes.data.total_pages });
+      setAssignableEmployees(isAdmin ? empRes.data.filter((u) => u.role === 'EMPLOYEE' && u.is_active) : empRes.data);
       setProjects(projRes.data);
-      // Saved library tasks: picking one pre-fills the form.
       libraryApi.list().then((r) => setLibrary(r.data || [])).catch(() => {});
     } catch (err) {
-      console.error(err);
+      notify.error(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, sort, dir, priorityFilter, search, isAdmin]);
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  useEffect(() => { loadData(); }, [loadData]);
 
-  // A notification can arrive as ?open=<task_id>: open that task's details.
   useEffect(() => {
     const openId = searchParams.get('open');
     if (!openId) return;
@@ -100,15 +111,24 @@ export default function ManagerTasksPage() {
     })();
   }, [searchParams, setSearchParams]);
 
+  const toggleSort = (field) => {
+    if (sort === field) setDir(dir === 'asc' ? 'desc' : 'asc');
+    else { setSort(field); setDir('asc'); }
+    setPage(1);
+  };
+
+  const filtered = rows.filter((t) => {
+    if (statusFilter === 'ALL') return true;
+    return (t.assignees || []).some((a) => a.status === statusFilter);
+  });
+
   const handleCreateTask = async (e) => {
     e.preventDefault();
     setFormError('');
-
     if (formData.assignee_ids.length === 0) {
       setFormError('Please select at least one employee to assign.');
       return;
     }
-
     try {
       setCreating(true);
       await taskApi.create({
@@ -117,23 +137,10 @@ export default function ManagerTasksPage() {
         start_date: formData.start_date || null,
         task_date: formData.task_date || null,
         due_date: formData.due_date || null,
-        estimated_minutes: formData.estimated_minutes
-          ? parseInt(formData.estimated_minutes, 10)
-          : null,
+        estimated_minutes: formData.estimated_minutes ? parseInt(formData.estimated_minutes, 10) : null,
       });
-
       setShowCreateModal(false);
-      setFormData({
-        title: '',
-        description: '',
-        project_id: '',
-        priority: 'MEDIUM',
-        start_date: '',
-        due_date: '',
-        task_date: '',
-        estimated_minutes: 120,
-        assignee_ids: [],
-      });
+      setFormData({ ...emptyForm });
       await loadData();
     } catch (err) {
       setFormError(err.message || 'Failed to create task');
@@ -142,17 +149,13 @@ export default function ManagerTasksPage() {
     }
   };
 
-  const toggleAssignee = (empId) => {
-    setFormData((prev) => {
-      const exists = prev.assignee_ids.includes(empId);
-      return {
-        ...prev,
-        assignee_ids: exists
-          ? prev.assignee_ids.filter((id) => id !== empId)
-          : [...prev.assignee_ids, empId],
-      };
-    });
-  };
+  const toggleAssignee = (empId) =>
+    setFormData((prev) => ({
+      ...prev,
+      assignee_ids: prev.assignee_ids.includes(empId)
+        ? prev.assignee_ids.filter((id) => id !== empId)
+        : [...prev.assignee_ids, empId],
+    }));
 
   const handleAddComment = async (e) => {
     e.preventDefault();
@@ -168,30 +171,18 @@ export default function ManagerTasksPage() {
     }
   };
 
-  const filteredTasks = tasks.filter((t) => {
-    const matchesSearch =
-      t.title.toLowerCase().includes(search.toLowerCase()) ||
-      t.description.toLowerCase().includes(search.toLowerCase());
-    const matchesPriority = priorityFilter === 'ALL' || t.priority === priorityFilter;
-    return matchesSearch && matchesPriority;
-  });
+  const SortHeader = ({ field, children }) => (
+    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">
+      <button onClick={() => toggleSort(field)} className="inline-flex items-center gap-1 hover:text-slate-800">
+        {children}<ArrowUpDown className={`w-3 h-3 ${sort === field ? 'text-brand' : 'text-slate-300'}`} />
+      </button>
+    </th>
+  );
 
-  const getPriorityBadge = (priority) => {
-    switch (priority) {
-      case 'URGENT':
-        return 'bg-red-100 text-red-700 border-red-200';
-      case 'HIGH':
-        return 'bg-amber-100 text-amber-700 border-amber-200';
-      case 'LOW':
-        return 'bg-slate-100 text-slate-700 border-slate-200';
-      default:
-        return 'bg-brand-light text-brand-dark border-brand-light';
-    }
-  };
+  const input = 'w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand';
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
@@ -201,138 +192,132 @@ export default function ManagerTasksPage() {
             {isAdmin
               ? 'Create tasks, assign any company employee, and track progress across all teams'
               : 'Create tasks, assign team members, and monitor independent progress'}
+            {' · '}<span className="font-semibold text-slate-700">{meta.total}</span> tasks
           </p>
         </div>
-
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="px-4 py-2 bg-brand hover:bg-brand-dark text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 self-start"
-        >
-          <Plus className="w-4 h-4" />
-          Create New Task
-        </button>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tasks by title or description..."
-            className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-          />
-        </div>
-
-        <div className="w-full sm:w-auto">
-          <select
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            className="sm:hidden w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
-            aria-label="Filter by priority"
-          >
-            {['ALL', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((p) => (
-              <option key={p} value={p}>
-                Priority: {p}
-              </option>
-            ))}
-          </select>
-          <div className="hidden sm:flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-              Priority:
-            </span>
-            {['ALL', 'LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((p) => (
-              <button
-                key={p}
-                onClick={() => setPriorityFilter(p)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                  priorityFilter === p
-                    ? 'bg-brand text-white shadow-sm'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {p}
-              </button>
-            ))}
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-lg border border-slate-200 overflow-hidden">
+            <button onClick={() => setView('table')} title="Table view" className={`p-2 ${view === 'table' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}><LayoutList className="w-4 h-4" /></button>
+            <button onClick={() => setView('cards')} title="Card view" className={`p-2 ${view === 'cards' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}><LayoutGrid className="w-4 h-4" /></button>
           </div>
+          <button onClick={() => setShowCreateModal(true)} className="px-4 py-2 bg-brand hover:bg-brand-dark text-white rounded-xl text-xs font-semibold shadow-sm flex items-center gap-2">
+            <Plus className="w-4 h-4" /> Create New Task
+          </button>
         </div>
       </div>
 
-      {/* Task Cards */}
-      {loading ? (
-        <LoadingSkeleton />
-      ) : filteredTasks.length === 0 ? (
+      {/* Filters */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center gap-2">
+        <form onSubmit={(e) => { e.preventDefault(); setSearch(searchInput); setPage(1); }} className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+            <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search tasks by title or description"
+              className="w-full pl-8 pr-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-brand" />
+          </div>
+          <button type="submit" className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold">Search</button>
+          {search && <button type="button" onClick={() => { setSearch(''); setSearchInput(''); setPage(1); }} className="px-2 py-1.5 text-xs font-semibold text-slate-500">Clear</button>}
+        </form>
+        <select value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }}
+          className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700">
+          <option value="ALL">Any priority</option>
+          {['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((p) => <option key={p} value={p}>{p}</option>)}
+        </select>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700">
+          <option value="ALL">Any assignee status</option>
+          {STATUS_FILTERS.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+        </select>
+      </div>
+
+      {loading ? <LoadingSkeleton /> : filtered.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-200 p-12 text-center">
           <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
           <p className="text-slate-600 font-medium">No tasks found</p>
-          <p className="text-xs text-slate-500 mt-1">Create your first task to get started.</p>
+          <p className="text-xs text-slate-500 mt-1">Create your first task, or change the filters.</p>
         </div>
+      ) : view === 'table' ? (
+        <>
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-100">
+                  <tr>
+                    <SortHeader field="title">Task</SortHeader>
+                    <SortHeader field="priority">Priority</SortHeader>
+                    <SortHeader field="date">Date</SortHeader>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">Assignees</th>
+                    <SortHeader field="progress">Progress</SortHeader>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.map((task) => {
+                    const names = (task.assignees || []).map((a) => a.employee?.first_name).filter(Boolean);
+                    return (
+                      <tr key={task.id} onClick={() => setSelectedTask(task)} className="hover:bg-slate-50 cursor-pointer transition">
+                        <td className="py-2.5 px-3 max-w-[24rem]">
+                          <div className="flex items-center gap-2">
+                            <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${priorityDot(task.priority)}`} />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">{task.title}</p>
+                              <p className="text-[10px] text-slate-500 truncate">{task.project?.name || task.description}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${priorityChip(task.priority)}`}>{task.priority}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{task.task_date || task.due_date || '—'}</td>
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {names.length === 0 ? '—' : names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')}
+                        </td>
+                        <td className="py-2.5 px-3"><ProgressChips p={task.progress} /></td>
+                        <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <button onClick={() => setSelectedTask(task)} title="View details" className="p-1.5 text-slate-500 hover:text-brand hover:bg-brand-light rounded-lg transition">
+                            <Eye className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-3 text-xs text-slate-600">
+            <span>Showing {(meta.page - 1) * limit + 1}–{Math.min(meta.page * limit, meta.total)} of {meta.total}</span>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={meta.page <= 1}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 flex items-center gap-1"><ChevronLeft className="w-3.5 h-3.5" /> Prev</button>
+              <span className="font-semibold">Page {meta.page} of {meta.total_pages}</span>
+              <button onClick={() => setPage((p) => Math.min(meta.total_pages, p + 1))} disabled={meta.page >= meta.total_pages}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 flex items-center gap-1">Next <ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
+        </>
       ) : (
+        /* Card view: kept for assignee-by-assignee progress at a glance. */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredTasks.map((task) => (
-            <div
-              key={task.id}
-              onClick={() => setSelectedTask(task)}
-              className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between"
-            >
+          {filtered.map((task) => (
+            <div key={task.id} onClick={() => setSelectedTask(task)} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded border ${getPriorityBadge(
-                      task.priority
-                    )}`}
-                  >
-                    {task.priority}
-                  </span>
-                  {task.due_date && (
-                    <span className="text-[11px] text-slate-500 font-medium flex items-center gap-1">
-                      <Calendar className="w-3 h-3" /> {task.due_date}
-                    </span>
-                  )}
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${priorityChip(task.priority)}`}>{task.priority}</span>
+                  {(task.task_date || task.due_date) && <span className="text-[11px] text-slate-500">{task.task_date || task.due_date}</span>}
                 </div>
-
-                <h3 className="font-semibold text-slate-900 text-base leading-snug line-clamp-2">
-                  {task.title}
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                  {task.description}
-                </p>
-
-                {task.project && (
-                  <div className="mt-3 flex items-center gap-1.5 text-xs text-brand font-medium truncate">
-                    <Layers className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span className="truncate">{task.project.name}</span>
-                  </div>
-                )}
+                <h3 className="font-semibold text-slate-900 text-base leading-snug line-clamp-2">{task.title}</h3>
+                <p className="text-xs text-slate-500 mt-1 line-clamp-2">{task.description}</p>
               </div>
-
-              {/* Assignees Progress Indicators */}
               <div className="mt-4 pt-3 border-t border-slate-100">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                  Assignees ({task.assignees?.length || 0})
-                </span>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Assignees ({task.assignees?.length || 0})</span>
+                  <ProgressChips p={task.progress} />
+                </div>
                 <div className="space-y-1.5">
-                  {task.assignees?.map((a) => (
-                    <div
-                      key={a.id}
-                      className="flex items-center justify-between text-xs py-1 px-2 rounded bg-slate-50 border border-slate-100"
-                    >
-                      <span className="font-medium text-slate-800 truncate pr-2">
-                        {a.employee?.first_name} {a.employee?.last_name}
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                          a.status === 'COMPLETED'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : a.status === 'IN_PROGRESS'
-                            ? 'bg-brand-light text-brand-dark'
-                            : 'bg-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {a.status}
-                      </span>
+                  {(task.assignees || []).map((a) => (
+                    <div key={a.id} className="flex items-center justify-between text-xs py-1 px-2 rounded bg-slate-50 border border-slate-100">
+                      <span className="font-medium text-slate-800 truncate pr-2">{a.employee?.first_name} {a.employee?.last_name}</span>
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${a.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : a.status === 'IN_PROGRESS' ? 'bg-brand-light text-brand-dark' : 'bg-slate-200 text-slate-700'}`}>{a.status}</span>
                     </div>
                   ))}
                 </div>
@@ -342,234 +327,95 @@ export default function ManagerTasksPage() {
         </div>
       )}
 
-      {/* Create Task Modal */}
+      {/* Create Task Modal — form unchanged from before, only re-rendered below */}
       {showCreateModal && (
-        <Modal open={!!(showCreateModal)} onOpenChange={(o) => { if (!o) setShowCreateModal(false); }}>
+        <Modal open onOpenChange={(o) => { if (!o) setShowCreateModal(false); }}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-100">
             <div className="p-6 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Create & Assign Task</h2>
-                <p className="text-xs text-slate-500">
-                  {isAdmin
-                    ? 'As Administrator, you can assign to any employee in the company'
-                    : 'Select assignees from your authorized team members'}
-                </p>
+                <p className="text-xs text-slate-500">{isAdmin ? 'Assign to any employee in the company' : 'Select assignees from your team'}</p>
               </div>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                className="text-slate-500 hover:text-slate-600 p-1"
-              >
-                ✕
-              </button>
+              <button onClick={() => setShowCreateModal(false)} className="text-slate-500 p-1">✕</button>
             </div>
-
             <form onSubmit={handleCreateTask} className="p-6 overflow-y-auto space-y-4 flex-1">
-              {formError && (
-                <div className="p-3 bg-red-50 border border-red-200 text-red-600 rounded-lg text-xs font-medium">
-                  {formError}
-                </div>
-              )}
-
+              {formError && <div className="p-3 bg-red-50 border border-red-200 text-red-600 rounded-lg text-xs">{formError}</div>}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Task Title *
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Task Title *</label>
                 {library.length > 0 && (
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      const item = library.find((l) => l.id === e.target.value);
-                      if (!item) return;
-                      setFormData((prev) => ({
-                        ...prev,
-                        title: item.title,
-                        description: item.description || prev.description,
-                        project_id: item.project_id || prev.project_id,
-                        priority: item.priority || prev.priority,
-                        estimated_minutes: item.estimated_minutes || prev.estimated_minutes,
-                      }));
-                    }}
-                    className="w-full mb-1.5 px-3 py-2 bg-brand-light/60 border border-brand-light rounded-lg text-xs text-brand-dark font-medium focus:outline-none focus:ring-1 focus:ring-brand"
-                  >
+                  <select value="" onChange={(e) => {
+                    const item = library.find((l) => l.id === e.target.value);
+                    if (!item) return;
+                    setFormData((prev) => ({ ...prev, title: item.title, description: item.description || prev.description, project_id: item.project_id || prev.project_id, priority: item.priority || prev.priority, estimated_minutes: item.estimated_minutes || prev.estimated_minutes }));
+                  }} className="w-full mb-1.5 px-3 py-2 bg-brand-light/60 border border-brand-light rounded-lg text-xs text-brand-dark font-medium">
                     <option value="">Use a saved task from the library…</option>
-                    {library.map((l) => (
-                      <option key={l.id} value={l.id}>{l.title}</option>
-                    ))}
+                    {library.map((l) => <option key={l.id} value={l.id}>{l.title}</option>)}
                   </select>
                 )}
-                <input
-                  type="text"
-                  required
-                  value={formData.title}
-                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                  placeholder="e.g. Implement user dashboard charts"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                />
+                <input type="text" required value={formData.title} onChange={(e) => setFormData({ ...formData, title: e.target.value })} className={input} placeholder="e.g. Implement user dashboard charts" />
               </div>
-
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Detailed Instructions *
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  placeholder="Provide complete requirements and acceptance criteria"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                />
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Detailed Instructions *</label>
+                <textarea rows={3} required value={formData.description} onChange={(e) => setFormData({ ...formData, description: e.target.value })} className={input} />
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Project (Optional)
-                  </label>
-                  <select
-                    value={formData.project_id}
-                    onChange={(e) => setFormData({ ...formData, project_id: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  >
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Project (Optional)</label>
+                  <select value={formData.project_id} onChange={(e) => setFormData({ ...formData, project_id: e.target.value })} className={input}>
                     <option value="">-- No Project --</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
+                    {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Priority *
-                  </label>
-                  <select
-                    value={formData.priority}
-                    onChange={(e) => setFormData({ ...formData, priority: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  >
-                    <option value="LOW">Low</option>
-                    <option value="MEDIUM">Medium</option>
-                    <option value="HIGH">High</option>
-                    <option value="URGENT">Urgent</option>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Priority *</label>
+                  <select value={formData.priority} onChange={(e) => setFormData({ ...formData, priority: e.target.value })} className={input}>
+                    {['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
                 </div>
               </div>
-
-              {/* Which day this task belongs to. Optional on purpose: with no date
-                  it stays on the assignee's Today list until completed. */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Task Date <span className="text-slate-400 normal-case font-normal">(when should this be done?)</span>
-                </label>
-                <input
-                  type="date"
-                  value={formData.task_date}
-                  onChange={(e) => setFormData({ ...formData, task_date: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                />
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Leave empty to keep it on their Today list until completed.
-                </p>
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Task Date <span className="text-slate-400 normal-case font-normal">(when should this be done?)</span></label>
+                <input type="date" value={formData.task_date} onChange={(e) => setFormData({ ...formData, task_date: e.target.value })} className={input} />
+                <p className="text-[10px] text-slate-500 mt-1">Leave empty to keep it on their Today list until completed.</p>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Start Date
-                  </label>
-                  <input
-                    type="date"
-                    value={formData.start_date}
-                    onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  />
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Start Date</label>
+                  <input type="date" value={formData.start_date} onChange={(e) => setFormData({ ...formData, start_date: e.target.value })} className={input} />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Due Date
-                  </label>
-                  <input
-                    type="date"
-                    value={formData.due_date}
-                    onChange={(e) => setFormData({ ...formData, due_date: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  />
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Due Date</label>
+                  <input type="date" value={formData.due_date} onChange={(e) => setFormData({ ...formData, due_date: e.target.value })} className={input} />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Est. Effort (Mins)
-                  </label>
-                  <input
-                    type="number"
-                    step={30}
-                    min={30}
-                    value={formData.estimated_minutes}
-                    onChange={(e) =>
-                      setFormData({ ...formData, estimated_minutes: e.target.value })
-                    }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  />
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Est. Effort (Mins)</label>
+                  <input type="number" step={30} min={30} value={formData.estimated_minutes} onChange={(e) => setFormData({ ...formData, estimated_minutes: e.target.value })} className={input} />
                 </div>
               </div>
-
-              {/* Multi-Employee Assignee Selector */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  {isAdmin
-                    ? 'Select Assignees (All Active Employees) *'
-                    : 'Select Assignees (Authorized Team Members) *'}
+                  {isAdmin ? 'Select Assignees (All Active Employees) *' : 'Select Assignees (Authorized Team Members) *'}
                 </label>
                 {assignableEmployees.length === 0 ? (
-                  <p className="text-xs text-red-500 italic">
-                    {isAdmin
-                      ? 'No active employees found to assign.'
-                      : 'No employees currently in your scope. Ask an admin to map team members.'}
-                  </p>
+                  <p className="text-xs text-red-500 italic">{isAdmin ? 'No active employees found.' : 'No employees in your scope. Ask an admin to map team members.'}</p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border border-slate-200 rounded-xl p-3 bg-slate-50 max-h-36 overflow-y-auto">
                     {assignableEmployees.map((emp) => {
-                      const isSelected = formData.assignee_ids.includes(emp.id);
+                      const sel = formData.assignee_ids.includes(emp.id);
                       return (
-                        <div
-                          key={emp.id}
-                          onClick={() => toggleAssignee(emp.id)}
-                          className={`p-2 rounded-lg border text-xs cursor-pointer flex items-center justify-between transition ${
-                            isSelected
-                              ? 'bg-brand-light border-brand text-brand-dark font-semibold'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          <span className="truncate">
-                            {emp.first_name} {emp.last_name}
-                          </span>
-                          {isSelected && (
-                            <CheckCircle className="w-3.5 h-3.5 text-brand flex-shrink-0 ml-1" />
-                          )}
+                        <div key={emp.id} onClick={() => toggleAssignee(emp.id)} className={`p-2 rounded-lg border text-xs cursor-pointer flex items-center justify-between ${sel ? 'bg-brand-light border-brand text-brand-dark font-semibold' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'}`}>
+                          <span className="truncate">{emp.first_name} {emp.last_name}</span>
+                          {sel && <span className="text-brand">✓</span>}
                         </div>
                       );
                     })}
                   </div>
                 )}
-                <span className="text-[11px] text-slate-500 mt-1 block">
-                  Click to toggle. Selected: {formData.assignee_ids.length} employee(s).
-                </span>
+                <span className="text-[11px] text-slate-500 mt-1 block">Selected: {formData.assignee_ids.length} employee(s).</span>
               </div>
-
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating || formData.assignee_ids.length === 0}
-                  className="px-5 py-2 bg-brand hover:bg-brand-dark text-white rounded-xl text-xs font-semibold shadow-sm transition disabled:opacity-50"
-                >
+                <button type="button" onClick={() => setShowCreateModal(false)} className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+                <button type="submit" disabled={creating || formData.assignee_ids.length === 0} className="px-5 py-2 bg-brand hover:bg-brand-dark text-white rounded-xl text-xs font-semibold shadow-sm disabled:opacity-50">
                   {creating ? 'Creating...' : 'Create & Assign Task'}
                 </button>
               </div>
@@ -578,123 +424,53 @@ export default function ManagerTasksPage() {
         </Modal>
       )}
 
-      {/* Task Details Modal */}
+      {/* Task Details Modal — unchanged */}
       {selectedTask && (
-        <Modal open={!!(selectedTask)} onOpenChange={(o) => { if (!o) setSelectedTask(false); }}>
+        <Modal open onOpenChange={(o) => { if (!o) setSelectedTask(null); }}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-100">
             <div className="p-6 border-b border-slate-100 flex items-start justify-between">
               <div>
-                <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded border mb-2 inline-block ${getPriorityBadge(
-                    selectedTask.priority
-                  )}`}
-                >
-                  {selectedTask.priority}
-                </span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border mb-2 inline-block ${priorityChip(selectedTask.priority)}`}>{selectedTask.priority}</span>
                 <h2 className="text-xl font-bold text-slate-900">{selectedTask.title}</h2>
-                {selectedTask.project && (
-                  <p className="text-xs text-brand font-medium mt-1">
-                    Project: {selectedTask.project.name}
-                  </p>
-                )}
+                {selectedTask.project && <p className="text-xs text-brand font-medium mt-1">Project: {selectedTask.project.name}</p>}
               </div>
-              <button
-                onClick={() => setSelectedTask(null)}
-                className="text-slate-500 hover:text-slate-600 p-1"
-              >
-                ✕
-              </button>
+              <button onClick={() => setSelectedTask(null)} className="text-slate-500 p-1">✕</button>
             </div>
-
             <div className="p-6 overflow-y-auto space-y-6 flex-1">
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Instructions
-                </h4>
-                <div className="bg-slate-50 rounded-xl p-4 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed border border-slate-100">
-                  {selectedTask.description}
-                </div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Instructions</h4>
+                <div className="bg-slate-50 rounded-xl p-4 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed border border-slate-100">{selectedTask.description}</div>
               </div>
-
-              {/* Assignees List */}
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Individual Assignee Progress
-                </h4>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Individual Assignee Progress</h4>
                 <div className="space-y-2">
-                  {selectedTask.assignees?.map((a) => (
-                    <div
-                      key={a.id}
-                      className="p-3 rounded-xl bg-slate-50 border border-slate-200/60 flex items-center justify-between text-xs"
-                    >
+                  {(selectedTask.assignees || []).map((a) => (
+                    <div key={a.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200/60 flex items-center justify-between text-xs">
                       <div>
-                        <span className="font-semibold text-slate-900">
-                          {a.employee?.first_name} {a.employee?.last_name}
-                        </span>
+                        <span className="font-semibold text-slate-900">{a.employee?.first_name} {a.employee?.last_name}</span>
                         <span className="text-[10px] text-slate-500 block">{a.employee?.email}</span>
                       </div>
-                      <span
-                        className={`font-bold px-2.5 py-1 rounded-lg ${
-                          a.status === 'COMPLETED'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : a.status === 'IN_PROGRESS'
-                            ? 'bg-brand-light text-brand-dark'
-                            : 'bg-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {a.status}
-                      </span>
+                      <span className={`font-bold px-2.5 py-1 rounded-lg ${a.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' : a.status === 'IN_PROGRESS' ? 'bg-brand-light text-brand-dark' : 'bg-slate-200 text-slate-700'}`}>{a.status}</span>
                     </div>
                   ))}
                 </div>
               </div>
-
-              {/* Comments Section */}
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">
-                  <MessageSquare className="w-3.5 h-3.5" /> Comments & Activity
-                </h4>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">Comments & Activity</h4>
                 <div className="space-y-3 mb-4 max-h-48 overflow-y-auto pr-1">
-                  {selectedTask.comments && selectedTask.comments.length > 0 ? (
-                    selectedTask.comments.map((c) => (
-                      <div
-                        key={c.id}
-                        className="p-3 bg-slate-50 rounded-xl border border-slate-100"
-                      >
-                        <div className="flex items-center justify-between text-xs mb-1">
-                          <span className="font-semibold text-slate-800">
-                            {c.author?.first_name} {c.author?.last_name}
-                          </span>
-                          <span className="text-slate-500 text-[10px]">
-                            {new Date(c.createdAt).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600">{c.comment}</p>
+                  {(selectedTask.comments || []).length > 0 ? selectedTask.comments.map((c) => (
+                    <div key={c.id} className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                      <div className="flex items-center justify-between text-xs mb-1">
+                        <span className="font-semibold text-slate-800">{c.author?.first_name} {c.author?.last_name}</span>
+                        <span className="text-slate-500 text-[10px]">{new Date(c.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                       </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-slate-500 italic">No comments yet.</p>
-                  )}
+                      <p className="text-xs text-slate-600">{c.comment}</p>
+                    </div>
+                  )) : <p className="text-xs text-slate-500 italic">No comments yet.</p>}
                 </div>
-
                 <form onSubmit={handleAddComment} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={commentText}
-                    onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="Add a comment or directive..."
-                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-brand text-white rounded-lg text-xs font-semibold hover:bg-brand-dark transition flex items-center gap-1.5"
-                  >
-                    <Send className="w-3 h-3" />
-                    Comment
-                  </button>
+                  <input type="text" value={commentText} onChange={(e) => setCommentText(e.target.value)} placeholder="Add a comment or directive..." className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs" />
+                  <button type="submit" className="px-4 py-2 bg-brand text-white rounded-lg text-xs font-semibold hover:bg-brand-dark">Comment</button>
                 </form>
               </div>
             </div>

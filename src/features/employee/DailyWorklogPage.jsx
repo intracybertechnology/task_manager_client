@@ -1,7 +1,7 @@
 import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import React, { useState, useEffect } from 'react';
-import { worklogApi, taskApi, projectApi } from '../../lib/api';
+import { worklogApi, taskApi, projectApi, taskList } from '../../lib/api';
 import { formatMinutes, localDateStr, localDateOffset } from '../../lib/utils';
 import { SubmitReminder } from '../../components/ui/submit-reminder';
 import {
@@ -51,7 +51,7 @@ export default function DailyWorklogPage() {
       const [todayReport, cats, tasks, projs, recent, reminderRes] = await Promise.all([
         worklogApi.getTodayDraft(),
         worklogApi.getCategories(),
-        taskApi.myTasks(),
+        taskApi.myTasksForPicker(),
         projectApi.list(),
         worklogApi.getMyReports({ status: 'SUBMITTED', start_date: localDateOffset(-7), end_date: localDateStr() }),
         worklogApi.getReminder(),
@@ -62,7 +62,7 @@ export default function DailyWorklogPage() {
       worklogApi.getPrefill().then((p) => setPrefill(p.data)).catch(() => {});
       setReport(todayReport.data);
       setCategories(cats.data);
-      setMyTasks(tasks.data);
+      setMyTasks(taskList(tasks));
       setProjects(projs.data);
 
       const dismissed = JSON.parse(localStorage.getItem('dismissedAutoSubmitNotices') || '[]');

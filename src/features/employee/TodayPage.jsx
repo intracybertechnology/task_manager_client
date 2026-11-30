@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { taskApi, attendanceApi } from '../../lib/api';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import TaskDetailsModal from '../../components/ui/task-details-modal';
-import { Clock, Repeat, User, CalendarCheck, CheckCircle2 } from 'lucide-react';
+import { Clock, Repeat, User, CalendarCheck, CheckCircle2, Eye } from 'lucide-react';
 
 // The Today tab: a timeline of today's tasks, recurring and assigned, with
 // progress. Status is changed per row with the same dropdown used everywhere;
@@ -161,67 +161,118 @@ export default function TodayPage() {
           </p>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
-          {shown.map((t) => (
-            <div
-              key={t.assignment_id}
-              onClick={() => setOpened(t)}
-              className={`flex flex-wrap sm:flex-nowrap items-stretch gap-3 sm:gap-4 p-4 hover:bg-slate-50 transition cursor-pointer ${
-                t.status === 'COMPLETED' ? 'bg-emerald-50/40' : ''
-              }`}
-            >
-              <div className="w-12 sm:w-16 flex-shrink-0 text-right">
-                <p className="text-xs font-bold text-slate-900">{t.start_time || '—'}</p>
-                <p className="text-[10px] text-slate-400">{t.end_time || ''}</p>
-              </div>
-              {/* The spine. bg-brand/40 does not exist in the built CSS (brand is now
-                  a CSS variable), so a plain token class is used instead. */}
-              <div className={`w-0.5 rounded ${tab === 'recurring' ? 'bg-violet-300' : t.overdue || t.missed ? 'bg-red-400' : 'bg-slate-300'}`} />
-              <div className="flex-1 min-w-0 basis-[calc(100%-4rem)] sm:basis-auto">
-                <p className={`text-sm font-semibold truncate ${t.status === 'COMPLETED' ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
-                  {t.title}
-                </p>
-                <p className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
-                  {tab === 'recurring' ? <Repeat className="w-3 h-3" /> : <User className="w-3 h-3" />}
-                  {tab === 'recurring'
-                    ? `Recurring${t.frequency ? ' · ' + t.frequency.toLowerCase() : ''}`
-                    : `Assigned${t.assigned_by ? ' by ' + t.assigned_by : ''}`}
-                  {t.due_date && (
-                    <span className={t.overdue ? 'text-red-600 font-semibold' : ''}>
-                      · due {t.due_date}{t.overdue ? ' (overdue)' : ''}
-                    </span>
-                  )}
-                  {(t.overdue || t.missed) && t.status !== 'COMPLETED' && (
-                    <span className="text-[9px] font-bold text-red-600">⚠ attention</span>
-                  )}
-                </p>
-              </div>
-              {/* Status dropdown. Neutral surface + visible caret so it reads as a
-                  control; the status colour lives in the small chip beside it. */}
-              <div
-                className="self-center flex-shrink-0 flex flex-col items-end gap-1 w-full sm:w-auto mt-2 sm:mt-0"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${statusClass(t.status)}`}>
-                  {t.status.replace('_', ' ')}
-                </span>
-                <select
-                  value={t.status}
-                  disabled={savingId === t.assignment_id || t.status === 'CANCELLED'}
-                  onChange={(e) => changeStatus(t, e.target.value)}
-                  title={t.status === 'MISSED' ? 'Missed at the cutoff — you can still mark it done now.' : 'Change status'}
-                  className="text-[11px] w-full sm:w-32 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-brand disabled:opacity-60 disabled:cursor-not-allowed"
-                >
-                  {/* MISSED is a past fact, not a choice: shown, but not selectable. */}
-                  {t.status === 'MISSED' && <option value="MISSED" disabled>Missed</option>}
-                  {STATUS_OPTIONS.map((s) => (
-                    <option key={s} value={s}>{s.replace('_', ' ')}</option>
+        <>
+          {/* Desktop: a table, same shape as My Tasks but ordered by time.
+              No sorting or pagination: a day fits on one screen. */}
+          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-100">
+                  <tr>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider w-24">Time</th>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">Task</th>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">Source</th>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">Assigned by</th>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">Due</th>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider">Status</th>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shown.map((t) => (
+                    <tr
+                      key={t.assignment_id}
+                      onClick={() => setOpened(t)}
+                      className={`hover:bg-slate-50 transition cursor-pointer ${t.status === 'COMPLETED' ? 'bg-emerald-50/40' : ''}`}
+                    >
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="block font-bold text-slate-900">{t.start_time || '—'}</span>
+                        {t.end_time && <span className="block text-[10px] text-slate-400">{t.end_time}</span>}
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[22rem]">
+                        <div className="flex items-center gap-2">
+                          <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                            t.priority === 'URGENT' ? 'bg-red-500' : t.priority === 'HIGH' ? 'bg-amber-500' : t.priority === 'MEDIUM' ? 'bg-brand' : 'bg-slate-300'
+                          }`} title={`${t.priority} priority`} />
+                          <div className="min-w-0">
+                            <p className={`font-semibold truncate ${t.status === 'COMPLETED' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                              {t.title}
+                            </p>
+                            <p className="text-[10px] text-slate-500 truncate">{t.description || '—'}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                          t.source === 'recurring'
+                            ? 'bg-violet-50 text-violet-700 border-violet-200'
+                            : t.source === 'reassigned'
+                            ? 'bg-orange-50 text-orange-700 border-orange-200'
+                            : 'bg-slate-50 text-slate-600 border-slate-200'
+                        }`}>
+                          {t.source === 'recurring' ? <Repeat className="w-2.5 h-2.5" /> : <User className="w-2.5 h-2.5" />}
+                          {t.source === 'recurring' ? (t.frequency ? t.frequency.charAt(0) + t.frequency.slice(1).toLowerCase() : 'Recurring') : t.source === 'reassigned' ? 'Reassigned' : 'Assigned'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600">{t.source === 'recurring' ? '—' : t.assigned_by || '—'}</td>
+                      <td className={`py-2.5 px-3 whitespace-nowrap ${t.overdue ? 'text-red-600 font-semibold' : 'text-slate-600'}`}>
+                        {t.due_date || '—'}{t.overdue ? ' (overdue)' : ''}
+                      </td>
+                      <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusClass(t.status)}`}>
+                            {t.status.replace('_', ' ')}
+                          </span>
+                          <select
+                            value={t.status}
+                            disabled={savingId === t.assignment_id || t.status === 'CANCELLED'}
+                            onChange={(e) => changeStatus(t, e.target.value)}
+                            title={t.status === 'MISSED' ? 'Missed at the cutoff — you can still mark it done now.' : 'Change status'}
+                            className="text-[11px] px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand disabled:opacity-60"
+                          >
+                            {t.status === 'MISSED' && <option value="MISSED" disabled>Missed</option>}
+                            {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+                          </select>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
+                        <button onClick={() => setOpened(t)} title="View details" className="p-1.5 text-slate-500 hover:text-brand hover:bg-brand-light rounded-lg transition">
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
                   ))}
-                </select>
-              </div>
+                </tbody>
+              </table>
             </div>
-          ))}
-        </div>
+          </div>
+
+          {/* Phones: compact rows, same actions. */}
+          <div className="md:hidden bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
+            {shown.map((t) => (
+              <div
+                key={t.assignment_id}
+                onClick={() => setOpened(t)}
+                className={`flex items-center gap-3 p-3 ${t.status === 'COMPLETED' ? 'bg-emerald-50/40' : ''}`}
+              >
+                <div className="w-12 flex-shrink-0 text-right">
+                  <p className="text-xs font-bold text-slate-900">{t.start_time || '—'}</p>
+                  <p className="text-[10px] text-slate-400">{t.end_time || ''}</p>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className={`text-sm font-semibold truncate ${t.status === 'COMPLETED' ? 'text-slate-500 line-through' : 'text-slate-900'}`}>{t.title}</p>
+                  <p className="text-[10px] text-slate-500">
+                    {t.source === 'recurring' ? 'Recurring' : `Assigned${t.assigned_by ? ' by ' + t.assigned_by : ''}`}
+                    {t.due_date ? ` · due ${t.due_date}${t.overdue ? ' (overdue)' : ''}` : ''}
+                  </p>
+                </div>
+                <button onClick={(e) => { e.stopPropagation(); setOpened(t); }} className="p-2 text-brand" title="View details">
+                  <Eye className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
       )}
 
       <p className="text-[11px] text-slate-500 flex items-center gap-1">

@@ -1,77 +1,106 @@
-import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { taskApi } from '../../lib/api';
-import TaskTimeEditor from '../../components/ui/task-time-editor';
+import TaskDetailsModal from '../../components/ui/task-details-modal';
 import { formatMinutes, localDateStr, taskSource } from '../../lib/utils';
 import {
   CheckCircle2,
-  Clock,
-  AlertCircle,
-  MessageSquare,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
   Search,
-  Filter,
-  Send,
-  Calendar,
-  Layers,
+  ArrowUpDown,
+  Repeat,
   UserPlus,
+  Undo2,
 } from 'lucide-react';
 
 const STATUS_OPTIONS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
+const STATUS_FILTERS = ['ALL', 'TODO', 'IN_PROGRESS', 'ON_HOLD'];
 
+const statusChip = (s) =>
+  s === 'COMPLETED'
+    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+    : s === 'IN_PROGRESS'
+    ? 'bg-brand-light text-brand-dark border-brand-light'
+    : s === 'ON_HOLD'
+    ? 'bg-amber-100 text-amber-800 border-amber-200'
+    : s === 'MISSED'
+    ? 'bg-red-100 text-red-700 border-red-200'
+    : 'bg-slate-100 text-slate-700 border-slate-200';
+
+const priorityDot = (p) =>
+  p === 'URGENT' ? 'bg-red-500' : p === 'HIGH' ? 'bg-amber-500' : p === 'MEDIUM' ? 'bg-brand' : 'bg-slate-300';
+
+// My Tasks is the full record: a paginated table of everything assigned to me.
+// Today stays the day view. Rows open the same details popup as Today.
 export default function MyTasksPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tasks, setTasks] = useState([]);
+  const [rows, setRows] = useState([]);
+  const [meta, setMeta] = useState({ page: 1, total: 0, total_pages: 1 });
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [selectedTask, setSelectedTask] = useState(null);
-  const [newComment, setNewComment] = useState('');
-  const [updatingStatus, setUpdatingStatus] = useState(false);
-  // Same numbers as the Today page, so both screens agree.
   const [todayProgress, setTodayProgress] = useState(null);
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  const fetchTasks = async () => {
+  const [scope, setScope] = useState('open'); // open | closed | all
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [sort, setSort] = useState('due');
+  const [dir, setDir] = useState('asc');
+  const [page, setPage] = useState(1);
+  const limit = 20;
+
+  const fetchTasks = useCallback(async () => {
     try {
       setLoading(true);
-      const [res, today] = await Promise.all([taskApi.myTasks(), taskApi.myToday()]);
-      setTasks(res.data);
+      const [res, today] = await Promise.all([
+        taskApi.myTasks({
+          page,
+          limit,
+          scope,
+          sort,
+          dir,
+          ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
+          ...(search ? { search } : {}),
+        }),
+        taskApi.myToday(),
+      ]);
+      setRows(res.data.items || []);
+      setMeta({ page: res.data.page, total: res.data.total, total_pages: res.data.total_pages });
       setTodayProgress(today.data?.progress || null);
     } catch (err) {
-      console.error(err);
+      notify.error(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, scope, sort, dir, statusFilter, search]);
 
   useEffect(() => {
     fetchTasks();
-  }, []);
+  }, [fetchTasks]);
 
   // A notification can arrive as ?open=<task_id>: open that task's details.
   useEffect(() => {
     const openId = searchParams.get('open');
-    if (!openId || tasks.length === 0) return;
-    const match = tasks.find((t) => t.task?.id === openId);
-    if (match) setSelectedTask(match);
+    if (!openId) return;
+    setSelectedTask({ task_id: openId, assignment_id: null });
     setSearchParams({}, { replace: true });
-  }, [tasks, searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams]);
 
-  const handleStatusChange = async (assignmentId, newStatus, taskTitle, currentStatus) => {
-    if (newStatus === currentStatus) return;
+  const changeStatus = async (item, next) => {
+    if (next === item.assignment_status) return;
     const label = (s) => String(s).replace('_', ' ').toLowerCase();
     const confirmed = await confirmDialog(
-      `Change ${taskTitle ? `"${taskTitle}" ` : 'this task '}from ${label(currentStatus || 'current')} to ${label(newStatus)}?`
+      `Change "${item.task.title}" from ${label(item.assignment_status)} to ${label(next)}?`
     );
     if (!confirmed) return;
     try {
       setUpdatingStatus(true);
-      await taskApi.updateStatus(assignmentId, newStatus);
+      await taskApi.updateStatus(item.assignment_id, next, 'Changed from My Tasks');
       await fetchTasks();
-      if (selectedTask) {
-        const updated = await taskApi.getById(selectedTask.task.id);
-        setSelectedTask(prev => ({ ...prev, task: updated.data, assignment_status: newStatus }));
-      }
     } catch (err) {
       notify.error(err.message);
     } finally {
@@ -79,104 +108,35 @@ export default function MyTasksPage() {
     }
   };
 
-  const handleAddComment = async (e) => {
-    e.preventDefault();
-    if (!newComment.trim() || !selectedTask) return;
-    try {
-      await taskApi.addComment(selectedTask.task.id, newComment, selectedTask.assignment_id);
-      setNewComment('');
-      const updated = await taskApi.getById(selectedTask.task.id);
-      setSelectedTask(prev => ({ ...prev, task: updated.data }));
-      fetchTasks();
-    } catch (err) {
-      notify.error(err.message);
+  const toggleSort = (field) => {
+    if (sort === field) setDir(dir === 'asc' ? 'desc' : 'asc');
+    else {
+      setSort(field);
+      setDir('asc');
     }
+    setPage(1);
   };
 
-  const filteredTasks = tasks.filter((item) => {
-    if (statusFilter === 'ALL') return true;
-    if (statusFilter === 'OVERDUE') {
-      const today = localDateStr();
-      return (
-        item.assignment_status !== 'COMPLETED' &&
-        item.task.due_date &&
-        item.task.due_date < today
-      );
-    }
-    return item.assignment_status === statusFilter;
-  });
-
-  const getPriorityBadge = (priority) => {
-    switch (priority) {
-      case 'URGENT':
-        return 'bg-red-100 text-red-700 border-red-200';
-      case 'HIGH':
-        return 'bg-amber-100 text-amber-700 border-amber-200';
-      case 'LOW':
-        return 'bg-slate-100 text-slate-700 border-slate-200';
-      default:
-        return 'bg-brand-light text-brand-dark border-brand-light';
-    }
-  };
-
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'COMPLETED':
-        return 'bg-emerald-100 text-emerald-800 border-emerald-200';
-      case 'IN_PROGRESS':
-        return 'bg-brand-light text-brand-dark border-brand-light';
-      case 'ON_HOLD':
-        return 'bg-amber-100 text-amber-800 border-amber-200';
-      case 'MISSED':
-        return 'bg-red-100 text-red-700 border-red-200';
-      default:
-        return 'bg-slate-100 text-slate-800 border-slate-200';
-    }
-  };
+  const SortHeader = ({ field, children, className = '' }) => (
+    <th className={`py-3 px-3 font-bold text-slate-500 uppercase tracking-wider ${className}`}>
+      <button onClick={() => toggleSort(field)} className="inline-flex items-center gap-1 hover:text-slate-800">
+        {children}
+        <ArrowUpDown className={`w-3 h-3 ${sort === field ? 'text-brand' : 'text-slate-300'}`} />
+      </button>
+    </th>
+  );
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">My Assigned Tasks</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Track individual progress and collaborate with your team
+            Everything assigned to you. <span className="font-semibold text-slate-700">{meta.total}</span> in this view.
           </p>
-        </div>
-
-        {/* Filters */}
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="sm:hidden w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
-          aria-label="Filter by status"
-        >
-          {['ALL', 'TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'OVERDUE'].map((status) => (
-            <option key={status} value={status}>
-              {status.replace('_', ' ')}
-            </option>
-          ))}
-        </select>
-        <div className="hidden sm:flex items-center gap-2 flex-wrap">
-          {['ALL', 'TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'OVERDUE'].map((status) => (
-            <button
-              key={status}
-              onClick={() => setStatusFilter(status)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
-                statusFilter === status
-                  ? 'bg-brand text-white shadow-sm'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {status.replace('_', ' ')}
-            </button>
-          ))}
         </div>
       </div>
 
-      {/* Today's progress, taken from the same endpoint Today uses, so the two
-          pages can never report different numbers for the same day. */}
       {todayProgress && todayProgress.total > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs mb-2">
@@ -196,286 +156,236 @@ export default function MyTasksPage() {
         </div>
       )}
 
-      {/* Task Cards Grid */}
+      {/* Filters: scope, status, search */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center gap-2">
+        <div className="flex rounded-lg border border-slate-200 overflow-hidden text-xs font-semibold">
+          {[
+            { id: 'open', label: 'Open' },
+            { id: 'closed', label: 'Completed' },
+            { id: 'all', label: 'All' },
+          ].map((s) => (
+            <button
+              key={s.id}
+              onClick={() => {
+                setScope(s.id);
+                setStatusFilter('ALL');
+                setPage(1);
+              }}
+              className={`px-3 py-1.5 ${scope === s.id ? 'bg-brand text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        {scope === 'open' && (
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
+            aria-label="Filter by status"
+          >
+            <option value="ALL">Any status</option>
+            {STATUS_FILTERS.filter((s) => s !== 'ALL').map((s) => (
+              <option key={s} value={s}>{s.replace('_', ' ')}</option>
+            ))}
+          </select>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSearch(searchInput);
+            setPage(1);
+          }}
+          className="flex items-center gap-1.5 flex-1 min-w-[180px]"
+        >
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+            <input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search title, description or project"
+              className="w-full pl-8 pr-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-brand"
+            />
+          </div>
+          <button type="submit" className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold">
+            Search
+          </button>
+          {search && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setSearchInput('');
+                setPage(1);
+              }}
+              className="px-2 py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800"
+            >
+              Clear
+            </button>
+          )}
+        </form>
+      </div>
+
+      {/* Table (md and up). Cards remain the only view on phones. */}
       {loading ? (
         <LoadingSkeleton />
-      ) : filteredTasks.length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-200 p-12 text-center">
           <CheckCircle2 className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-600 font-medium">No tasks found matching this filter</p>
-          <p className="text-xs text-slate-500 mt-1">Check back later or choose another filter</p>
+          <p className="text-slate-600 font-medium">Nothing here in this view.</p>
+          <p className="text-xs text-slate-500 mt-1">
+            {scope === 'open' ? 'No open tasks match. Try Completed or All.' : 'Try a different filter or search.'}
+          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredTasks.map((item) => {
-            const task = item.task;
-            const source = taskSource(task, task.template?.frequency);
-            const isOverdue =
-              item.assignment_status !== 'COMPLETED' &&
-              task.due_date &&
-              task.due_date < localDateStr();
+        <>
+          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-100">
+                  <tr>
+                    <SortHeader field="title">Task</SortHeader>
+                    <SortHeader field="source">Source</SortHeader>
+                    <SortHeader field="assigned_by">Assigned by</SortHeader>
+                    <SortHeader field="due">Due</SortHeader>
+                    <SortHeader field="status">Status</SortHeader>
+                    <th className="py-3 px-3 font-bold text-slate-500 uppercase tracking-wider text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((item) => {
+                    const task = item.task || {};
+                    const source = taskSource(task, task.template?.frequency);
+                    const overdue =
+                      item.assignment_status !== 'COMPLETED' && task.due_date && task.due_date < localDateStr();
+                    return (
+                      <tr key={item.assignment_id} className="hover:bg-slate-50 transition">
+                        <td className="py-2.5 px-3 max-w-[22rem]">
+                          <div className="flex items-center gap-2">
+                            <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${priorityDot(task.priority)}`} title={`${task.priority} priority`} />
+                            <div className="min-w-0">
+                              <p className={`font-semibold truncate ${item.assignment_status === 'COMPLETED' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                                {task.title}
+                              </p>
+                              <p className="text-[10px] text-slate-500 truncate">{task.project?.name || task.description}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                            source.key === 'recurring'
+                              ? 'bg-violet-50 text-violet-700 border-violet-200'
+                              : source.key === 'reassigned'
+                              ? 'bg-orange-50 text-orange-700 border-orange-200'
+                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}>
+                            {source.key === 'recurring' ? <Repeat className="w-2.5 h-2.5" /> : source.key === 'reassigned' ? <Undo2 className="w-2.5 h-2.5" /> : <UserPlus className="w-2.5 h-2.5" />}
+                            {source.label}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {source.key === 'recurring' ? '—' : (item.assigned_by?.first_name || task.creator?.first_name || '—')}
+                        </td>
+                        <td className={`py-2.5 px-3 ${overdue ? 'text-red-600 font-semibold' : 'text-slate-600'}`}>
+                          {task.due_date || '—'}{overdue ? ' (overdue)' : ''}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusChip(item.assignment_status)}`}>
+                              {item.assignment_status.replace('_', ' ')}
+                            </span>
+                            {item.assignment_status !== 'CANCELLED' && (
+                              <select
+                                value={item.assignment_status === 'MISSED' ? 'MISSED' : item.assignment_status}
+                                disabled={updatingStatus}
+                                onChange={(e) => changeStatus(item, e.target.value)}
+                                title="Change status"
+                                className="text-[11px] px-1.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
+                              >
+                                {item.assignment_status === 'MISSED' && <option value="MISSED" disabled>Missed</option>}
+                                {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+                              </select>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <button
+                            onClick={() => setSelectedTask(item)}
+                            title="View details"
+                            className="p-1.5 text-slate-500 hover:text-brand hover:bg-brand-light rounded-lg transition"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
 
-            return (
-              <div
-                key={item.assignment_id}
-                className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded border ${getPriorityBadge(
-                          task.priority
-                        )}`}
-                      >
-                        {task.priority}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded border ${getStatusBadge(
-                        item.assignment_status
-                      )}`}
-                    >
+          {/* Phones: the same rows as compact cards. */}
+          <div className="md:hidden space-y-2">
+            {rows.map((item) => {
+              const task = item.task || {};
+              const source = taskSource(task, task.template?.frequency);
+              return (
+                <div key={item.assignment_id} className="bg-white rounded-xl border border-slate-200 p-3 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 truncate">{task.title}</p>
+                    <p className="text-[10px] text-slate-500">
+                      {source.label} · due {task.due_date || '—'}
+                    </p>
+                    <span className={`inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusChip(item.assignment_status)}`}>
                       {item.assignment_status.replace('_', ' ')}
                     </span>
                   </div>
-
-                  <h3 className="font-semibold text-slate-800 text-base leading-snug line-clamp-2">
-                    {task.title}
-                  </h3>
-                  {/* Source chip: is this a repeating template task, a reassigned one, or a person's assignment? */}
-                  <div className="flex items-center gap-1.5 mt-1.5">
-                    <span
-                      title={source.detail || undefined}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                        source.key === 'recurring'
-                          ? 'bg-violet-50 text-violet-700 border-violet-200'
-                          : source.key === 'reassigned'
-                          ? 'bg-orange-50 text-orange-700 border-orange-200'
-                          : 'bg-slate-50 text-slate-600 border-slate-200'
-                      }`}
-                    >
-                      {source.key === 'recurring' ? '↻ ' : source.key === 'reassigned' ? '↺ ' : ''}
-                      {source.label}
-                    </span>
-                    {/* The assigner is named on the full line below; no need to repeat it here. */}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-1 line-clamp-3 leading-relaxed">
-                    {task.description}
-                  </p>
-
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap gap-y-2 text-xs text-slate-500">
-                    {/* The assigner is already shown by the source chip above; only
-                        show this line for tasks a person actually assigned. */}
-                    {source.key !== 'recurring' && (
-                      <div className="w-full flex items-center gap-1.5">
-                        <UserPlus className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="truncate">
-                          Assigned by{' '}
-                          <span className="font-semibold text-slate-700">
-                            {item.assigned_by?.first_name || task.creator?.first_name}{' '}
-                            {item.assigned_by?.last_name || task.creator?.last_name}
-                          </span>
-                        </span>
-                      </div>
-                    )}
-                    {task.project && (
-                      <div className="w-full flex items-center gap-1.5 text-brand font-medium truncate">
-                        <Layers className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="truncate">{task.project.name}</span>
-                      </div>
-                    )}
-                    {task.due_date && (
-                      <div
-                        className={`flex items-center gap-1.5 mr-4 ${
-                          isOverdue ? 'text-red-600 font-semibold' : ''
-                        }`}
-                      >
-                        <Calendar className="w-3.5 h-3.5" />
-                        <span>Due: {task.due_date}</span>
-                      </div>
-                    )}
-                    {task.estimated_minutes && (
-                      <div className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5" />
-                        <span>Est: {formatMinutes(task.estimated_minutes)}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <select
-                    value={item.assignment_status}
-                    disabled={updatingStatus}
-                    onChange={(e) => handleStatusChange(item.assignment_id, e.target.value, task.title, item.assignment_status)}
-                    className="text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
-                  >
-                    {STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {st.replace('_', ' ')}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    onClick={() => setSelectedTask(item)}
-                    className="text-xs font-semibold text-brand hover:text-brand-dark px-3 py-1.5 rounded-lg hover:bg-brand-light transition"
-                  >
-                    Details & Comments
+                  <button onClick={() => setSelectedTask(item)} className="p-2 text-brand" title="View details">
+                    <Eye className="w-4 h-4" />
                   </button>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+              );
+            })}
+          </div>
 
-      {/* Task Details & Comments Modal */}
-      {selectedTask && (
-        <Modal open={!!(selectedTask)} onOpenChange={(o) => { if (!o) setSelectedTask(false); }}>
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-100">
-            {/* Modal Header */}
-            <div className="p-6 border-b border-slate-100 flex items-start justify-between">
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded border ${getPriorityBadge(
-                      selectedTask.task.priority
-                    )}`}
-                  >
-                    {selectedTask.task.priority} Priority
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded border ${getStatusBadge(
-                      selectedTask.assignment_status
-                    )}`}
-                  >
-                    {selectedTask.assignment_status}
-                  </span>
-                </div>
-                <h2 className="text-xl font-bold text-slate-900">{selectedTask.task.title}</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  {/* The assigner of this assignment, which can differ from the task creator. */}
-                  Assigned by {selectedTask.assigned_by?.first_name || selectedTask.task.creator?.first_name}{' '}
-                  {selectedTask.assigned_by?.last_name || selectedTask.task.creator?.last_name}
-                  {selectedTask.assigned_by &&
-                    selectedTask.task.creator &&
-                    selectedTask.assigned_by.id !== selectedTask.task.creator.id && (
-                      <span className="text-slate-400">
-                        {' '}· created by {selectedTask.task.creator.first_name}{' '}
-                        {selectedTask.task.creator.last_name}
-                      </span>
-                    )}
-                </p>
-              </div>
+          {/* Pagination */}
+          <div className="flex items-center justify-between gap-3 text-xs text-slate-600">
+            <span>
+              Showing {(meta.page - 1) * limit + 1}–{Math.min(meta.page * limit, meta.total)} of {meta.total}
+            </span>
+            <div className="flex items-center gap-2">
               <button
-                onClick={() => setSelectedTask(null)}
-                className="text-slate-500 hover:text-slate-600 p-1"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={meta.page <= 1}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1"
               >
-                ✕
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+              <span className="font-semibold">Page {meta.page} of {meta.total_pages}</span>
+              <button
+                onClick={() => setPage((p) => Math.min(meta.total_pages, p + 1))}
+                disabled={meta.page >= meta.total_pages}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 flex items-center gap-1"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
-
-            {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-6 flex-1">
-              {/* Description */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Description
-                </h4>
-                <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-700 whitespace-pre-wrap leading-relaxed border border-slate-100">
-                  {selectedTask.task.description}
-                </div>
-              </div>
-
-              {/* Status Update Control */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Update Your Assignment Progress
-                </h4>
-                <div className="flex items-center gap-2">
-                  {STATUS_OPTIONS.map((st) => (
-                    <button
-                      key={st}
-                      disabled={updatingStatus}
-                      onClick={() => handleStatusChange(selectedTask.assignment_id, st, selectedTask.task.title, selectedTask.assignment_status)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                        selectedTask.assignment_status === st
-                          ? 'bg-brand text-white shadow-sm'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                      }`}
-                    >
-                      {st.replace('_', ' ')}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Scheduled time: shown, and editable by the assignee */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
-                  Scheduled Time
-                </h4>
-                <TaskTimeEditor
-                  assignment={selectedTask}
-                  onSaved={async () => {
-                    const updated = await taskApi.getById(selectedTask.task.id);
-                    setSelectedTask((prev) => ({ ...prev, task: updated.data }));
-                    await fetchTasks();
-                  }}
-                />
-              </div>
-
-              {/* Discussion & Comments */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">
-                  <MessageSquare className="w-3.5 h-3.5" /> Comments & Activity
-                </h4>
-
-                <div className="space-y-3 mb-4 max-h-48 overflow-y-auto pr-1">
-                  {selectedTask.task.comments && selectedTask.task.comments.length > 0 ? (
-                    selectedTask.task.comments.map((c) => (
-                      <div key={c.id} className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                        <div className="flex items-center justify-between text-xs mb-1">
-                          <span className="font-semibold text-slate-800">
-                            {c.author?.first_name} {c.author?.last_name}
-                          </span>
-                          <span className="text-slate-500 text-[10px]">
-                            {new Date(c.createdAt).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600">{c.comment}</p>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-slate-500 italic">No comments yet.</p>
-                  )}
-                </div>
-
-                <form onSubmit={handleAddComment} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newComment}
-                    onChange={(e) => setNewComment(e.target.value)}
-                    placeholder="Add progress note or message..."
-                    className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-brand text-white rounded-lg text-xs font-semibold hover:bg-brand-dark transition flex items-center gap-1.5"
-                  >
-                    <Send className="w-3 h-3" />
-                    Send
-                  </button>
-                </form>
-              </div>
-            </div>
           </div>
-        </Modal>
+        </>
+      )}
+
+      {selectedTask && (
+        <TaskDetailsModal
+          assignment={selectedTask}
+          onClose={() => setSelectedTask(null)}
+          onChanged={fetchTasks}
+        />
       )}
     </div>
   );
