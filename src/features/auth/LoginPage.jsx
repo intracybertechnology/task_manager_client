@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { BUILD_DATE } from '../../lib/build-info';
 import { Lock, Mail, CheckCircle, ArrowRight, Eye, EyeOff } from 'lucide-react';
 
 export default function LoginPage() {
@@ -118,6 +119,7 @@ export default function LoginPage() {
 
         <p className="text-center text-xs text-slate-500 mt-6">
           © {new Date().getFullYear()} Taiqon Technologies Pvt Ltd. For internal use only.
+          {BUILD_DATE && <span className="whitespace-nowrap"> · Build date: {BUILD_DATE}</span>}
         </p>
       </div>
     </div>
