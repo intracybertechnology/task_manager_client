@@ -109,6 +109,13 @@ export default function TodayPage() {
           <span className="flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs font-semibold">
             <CalendarCheck className="w-4 h-4" /> Attendance marked
           </span>
+        ) : data.attendance_closed ? (
+          // Present is no longer possible today (an admin or the cutoff set an
+          // absence, or the cutoff has passed): show why instead of a button that
+          // would be refused.
+          <span className="flex items-center gap-1.5 text-slate-600 bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold">
+            <CalendarCheck className="w-4 h-4" /> {data.attendance_label || 'Attendance closed for today'}
+          </span>
         ) : (
           <button
             onClick={markAttendance}

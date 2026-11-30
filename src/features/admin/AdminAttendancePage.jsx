@@ -675,19 +675,52 @@ export default function AdminAttendancePage() {
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${typeInfo.color}`}>
                             {typeInfo.label}
                           </span>
+                          {/* Absences set on the Today board or by the cutoff live in
+                              the attendance table; they are listed here too. */}
+                          {(ex.origin === 'BOARD' || ex.origin === 'CUTOFF') && (
+                            <span className="ml-1 text-[10px] text-slate-500">
+                              · {ex.origin === 'BOARD' ? 'set on Today board' : '11:55 cutoff'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-slate-500">{ex.reason || '—'}</td>
                         <td className="py-3 px-4 text-slate-500">
-                          {ex.marker ? `${ex.marker.first_name} ${ex.marker.last_name}` : '—'}
+                          {ex.marker
+                            ? `${ex.marker.first_name} ${ex.marker.last_name}`
+                            : ex.origin === 'CUTOFF'
+                            ? 'System (cutoff)'
+                            : '—'}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => handleRemoveException(ex.id)}
-                            className="p-1.5 text-slate-500 hover:text-red-600 transition"
-                            title="Remove"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {/* A past board/cutoff absence cannot be removed (only
+                              re-set from the board); don't offer a button that fails. */}
+                          {ex.origin === 'BOARD' || ex.origin === 'CUTOFF' ? (
+                            ex.date < todayStr() ? (
+                              <button
+                                disabled
+                                title="A past absence cannot be removed. Change the status on the Today board instead."
+                                className="p-1.5 text-slate-300 cursor-not-allowed"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleRemoveException(ex.id)}
+                                className="p-1.5 text-slate-500 hover:text-red-600 transition"
+                                title="Remove absence"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )
+                          ) : (
+                            <button
+                              onClick={() => handleRemoveException(ex.id)}
+                              className="p-1.5 text-slate-500 hover:text-red-600 transition"
+                              title="Remove"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
