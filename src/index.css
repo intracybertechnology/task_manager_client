@@ -39,3 +39,63 @@ body {
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Bottom sheets on phones (the welcome guide and "How it works").
+   The card slides up from the bottom edge. From the `sm` breakpoint up these
+   dialogs are centred cards again, so every sheet rule here is undone there.
+
+   A dialog opts in with three classes on its card:
+     sheet-on-mobile    the shape: full width, flush to the bottom, rounded on top
+     sheet-max-w-*      the card's own width on wider screens (see below)
+     sheet-safe-bottom  room for the iPhone home bar */
+
+/* Room for the iPhone home bar, so the last button is never under it. */
+.sheet-safe-bottom {
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.sheet-on-mobile {
+  /* Phones: a sheet. Rounded on top only, and never taller than the screen. */
+  width: 100%;
+  max-width: 100%;
+  max-height: 92dvh;
+  border-radius: 1.25rem 1.25rem 0 0;
+  border-bottom-width: 0;
+  animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (min-width: 640px) {
+  /* Wider screens: back to the floating, fully rounded card. Each dialog
+     names its own width, because a reference is wider than a short guide. */
+  .sheet-on-mobile {
+    max-width: 32rem;
+    max-height: 90vh;
+    border-radius: 1rem;
+    border-bottom-width: 1px;
+    animation: none;
+  }
+
+  .sheet-on-mobile.sheet-wide {
+    max-width: 48rem;
+  }
+
+  .sheet-safe-bottom {
+    padding-bottom: 1rem;
+  }
+}
+
+/* For people who prefer less motion, the sheet simply appears. */
+@media (prefers-reduced-motion: reduce) {
+  .sheet-on-mobile {
+    animation: none;
+  }
+}
