@@ -340,8 +340,11 @@ export default function AdminAttendancePage() {
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center">
                   <SunMedium className="w-6 h-6 text-slate-400 mx-auto mb-2" />
                   <p className="text-sm font-semibold text-slate-700">Company off day</p>
-                  <p className="text-xs text-slate-500 mt-1">
+                  {/* <p className="text-xs text-slate-500 mt-1">
                     Nobody marks attendance today and the {board.cutoff} cutoff does not run. Everyone shows as Off.
+                  </p> */}
+                                    <p className="text-xs text-slate-500 mt-1">
+                    Nobody marks attendance today and the cutoff does not run. Everyone shows as Off.
                   </p>
                 </div>
               ) : (

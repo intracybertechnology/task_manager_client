@@ -191,9 +191,9 @@ export default function AdminDashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <CalendarCheck className="w-4 h-4 text-emerald-600" /> Attendance Today
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+            {/* <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
               cutoff {stats?.attendance_today?.cutoff || '11:55'}
-            </span>
+            </span> */}
           </h3>
           <Link
             to="/admin/attendance"
