@@ -318,9 +318,9 @@ export default function AdminAttendancePage() {
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <CalendarDays className="w-4 h-4" />
                   {board.date}
-                  <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-semibold text-slate-600">
+                  {/* <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-semibold text-slate-600">
                     cutoff {board.cutoff}
-                  </span>
+                  </span> */}
                   {board.is_off_day && (
                     <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-semibold text-slate-600">
                       Off day
