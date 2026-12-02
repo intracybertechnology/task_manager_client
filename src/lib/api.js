@@ -170,6 +170,12 @@ export const libraryApi = {
   deactivate: (id) => api.delete(`/task-library/${id}`),
 };
 
+// The welcome guide for the signed-in user's role, and marking it finished.
+export const onboardingApi = {
+  getGuide: () => api.get('/onboarding'),
+  complete: () => api.post('/onboarding/complete'),
+};
+
 export const taskList = (res) => (Array.isArray(res?.data) ? res.data : res?.data?.items || []);
 
 export default api;

@@ -9,9 +9,12 @@ import { Repeat, User, CheckCircle2, Clock, CalendarCheck } from 'lucide-react';
 // The login popup: today's tasks (recurring and assigned), a reminder to mark
 // attendance, and today's progress. Shown once per day per user; a row opens the
 // task, where its status is set (status lives in one place only).
+//
+// `hidden`: while the welcome guide is open, the popup stays out of the way.
+// It is still shown later the same day, once the guide has been closed.
 const DISMISS_KEY = 'dayStartDismissed';
 
-export default function DayStartPopup() {
+export default function DayStartPopup({ hidden = false }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
@@ -61,6 +64,10 @@ export default function DayStartPopup() {
       setMarking(false);
     }
   };
+
+  // Hidden by the guide: do not render now. The "shown" flag is only written
+  // when the person closes the popup themselves, so it still appears after.
+  if (hidden) return null;
 
   if (!open || !data) return null;
 

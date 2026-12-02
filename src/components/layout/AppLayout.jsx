@@ -6,6 +6,7 @@ import { Modal } from '../ui/dialog';
 import AttendanceMarkButton from '../ui/attendance-mark-button';
 import NotificationBell from '../ui/notification-bell';
 import DayStartPopup from '../ui/day-start-popup';
+import WelcomeGuide from '../ui/welcome-guide';
 import {
   CheckSquare,
   Clock,
@@ -25,10 +26,11 @@ import {
   Repeat,
   AlertTriangle,
   Sun,
+  HelpCircle,
 } from 'lucide-react';
 
 export default function AppLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, guideOpen, setGuideOpen } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
   const navRef = useRef(null);
@@ -104,8 +106,13 @@ export default function AppLayout() {
 
   return (
     <div className="fixed inset-0 flex bg-slate-50 overflow-hidden">
-      {/* Login popup: today's tasks, once per day, employees and managers only. */}
-      {(user?.role === 'EMPLOYEE' || user?.role === 'MANAGER') && <DayStartPopup />}
+      {/* The welcome guide. It opens by itself only for someone who has never
+          finished it; "How it works" in the sidebar opens it any time. */}
+      <WelcomeGuide />
+      {/* Login popup: today's tasks, once per day, employees and managers only.
+          It waits for the guide, so a brand-new person is not asked to mark
+          attendance before being told what it is. */}
+      {(user?.role === 'EMPLOYEE' || user?.role === 'MANAGER') && <DayStartPopup hidden={guideOpen} />}
       {secondsLeft !== null && (
         <Modal open onOpenChange={(o) => { if (!o) stayActive(); }}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 border border-slate-100 text-center">
@@ -461,8 +468,16 @@ export default function AppLayout() {
           )}
         </div>
 
-        {/* Footer with logout */}
+        {/* Footer with help and logout */}
         <div className="p-3 border-t border-slate-800 space-y-1">
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition"
+          >
+            <HelpCircle className="w-4 h-4" />
+            How it works
+          </button>
           <NavLink
             to="/change-password"
             className={({ isActive }) =>
