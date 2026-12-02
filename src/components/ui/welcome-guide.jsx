@@ -5,10 +5,10 @@ import { Modal } from './dialog';
 import GuideAttendanceAction from './guide-attendance-action';
 import { CalendarCheck, CheckSquare, FileText, Users, LayoutDashboard, ArrowRight, ArrowLeft, X } from 'lucide-react';
 
-// The welcome guide: one step at a time. It opens by itself until the person
-// finishes it once, and can be reopened any time from "How it works" in the
-// sidebar. The steps and their text come from the server
-// (services/onboarding.service.js).
+// The one-time welcome guide: a short list of steps, one at a time. It opens by
+// itself until the person finishes it once. The full "How it works" reference
+// is a separate component (how-it-works.jsx).
+// The steps and their text come from the server (services/onboarding.service.js).
 //
 // Layout rule: the footer only moves through the guide. "Next" (or "Done" on the
 // last step) is on every step, so the last step can always be reached. What a
@@ -17,7 +17,7 @@ import { CalendarCheck, CheckSquare, FileText, Users, LayoutDashboard, ArrowRigh
 const ICONS = { CalendarCheck, CheckSquare, FileText, Users, LayoutDashboard };
 
 export default function WelcomeGuide() {
-  const { guide, guideOpen, setGuideOpen, finishGuide } = useAuth();
+  const { guide, guideOpen, closeHelp, finishGuide } = useAuth();
   const navigate = useNavigate();
   // Which step is showing. It is put back to the first step whenever the guide
   // is closed, so it always opens at the start.
@@ -32,14 +32,13 @@ export default function WelcomeGuide() {
   const index = Math.min(step, steps.length - 1);
   const current = steps[index];
   const last = index === steps.length - 1;
-  const firstTime = !guide.completed_at;
   const Icon = ICONS[current.icon] || CheckSquare;
 
   // Hide the guide for now, without recording it as finished. For someone who
   // has not finished it, it opens again at the next sign-in.
   const closeForNow = () => {
     setStep(0);
-    setGuideOpen(false);
+    closeHelp();
   };
 
   // Finish the guide, so it does not open by itself again.
@@ -98,7 +97,7 @@ export default function WelcomeGuide() {
 
           {/* Employees and managers can mark attendance here. Admins do not
               mark attendance, so they never see this control. */}
-          {current.key === 'attendance' && guide.role !== 'ADMIN' && (
+          {current.key === 'guide-attendance' && guide.role !== 'ADMIN' && (
             <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
               <GuideAttendanceAction />
             </div>
@@ -140,7 +139,7 @@ export default function WelcomeGuide() {
               onClick={closeForNow}
               className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
             >
-              {firstTime ? 'Later' : 'Close'}
+              Later
             </button>
           ) : (
             <button
