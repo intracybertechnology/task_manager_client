@@ -5,8 +5,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { taskApi, managerApi, adminApi, projectApi, libraryApi } from '../../lib/api';
+import { formatMinutes } from '../../lib/utils';
 import {
-  Plus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing,
+  Plus, Minus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing,
 } from 'lucide-react';
 
 const STATUS_FILTERS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
@@ -19,6 +20,18 @@ const priorityChip = (p) =>
 
 const priorityDot = (p) =>
   p === 'URGENT' ? 'bg-red-500' : p === 'HIGH' ? 'bg-amber-500' : p === 'MEDIUM' ? 'bg-brand' : 'bg-slate-300';
+
+// Estimated effort moves in 30-minute steps, the same step as the worklog
+// duration, and never goes below 30 minutes. A value that is not on the step
+// (one brought in from the library, say) moves to its neighbour on the step
+// instead of 30 minutes past itself.
+const EFFORT_STEP = 30;
+const stepEffort = (minutes, up) => {
+  const current = Number(minutes) || EFFORT_STEP;
+  return up
+    ? Math.floor(current / EFFORT_STEP) * EFFORT_STEP + EFFORT_STEP
+    : Math.max(EFFORT_STEP, Math.ceil(current / EFFORT_STEP) * EFFORT_STEP - EFFORT_STEP);
+};
 
 // One row = one task. Individual progress is a set of counts, never a single
 // status: a shared task has no one status (spec §6.2). Per-person detail is
@@ -180,6 +193,9 @@ export default function ManagerTasksPage() {
         ? prev.assignee_ids.filter((id) => id !== empId)
         : [...prev.assignee_ids, empId],
     }));
+
+  const changeEffort = (up) =>
+    setFormData((prev) => ({ ...prev, estimated_minutes: stepEffort(prev.estimated_minutes, up) }));
 
   const handleAddComment = async (e) => {
     e.preventDefault();
@@ -430,7 +446,7 @@ export default function ManagerTasksPage() {
                 <input type="date" value={formData.task_date} onChange={(e) => setFormData({ ...formData, task_date: e.target.value })} className={input} />
                 <p className="text-[10px] text-slate-500 mt-1">Leave empty to keep it on their Today list until completed.</p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Start Date</label>
                   <input type="date" value={formData.start_date} onChange={(e) => setFormData({ ...formData, start_date: e.target.value })} className={input} />
@@ -439,10 +455,34 @@ export default function ManagerTasksPage() {
                   <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Due Date</label>
                   <input type="date" value={formData.due_date} onChange={(e) => setFormData({ ...formData, due_date: e.target.value })} className={input} />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Est. Effort (Mins)</label>
-                  <input type="number" step={30} min={30} value={formData.estimated_minutes} onChange={(e) => setFormData({ ...formData, estimated_minutes: e.target.value })} className={input} />
+              </div>
+              {/* Est. effort: the same 30-minute stepper as the worklog duration. */}
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">Est. Effort:</span>
+                <div className="flex items-center bg-slate-100 rounded-xl p-1 border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => changeEffort(false)}
+                    aria-label="Subtract 30 minutes"
+                    title="Subtract 30 minutes"
+                    className="w-8 h-8 rounded-lg bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center font-bold shadow-sm transition active:scale-95"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="w-24 text-center text-sm font-bold text-slate-900 tracking-tight">
+                    {formatMinutes(formData.estimated_minutes)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => changeEffort(true)}
+                    aria-label="Add 30 minutes"
+                    title="Add 30 minutes"
+                    className="w-8 h-8 rounded-lg bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center font-bold shadow-sm transition active:scale-95"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
                 </div>
+                <span className="text-[11px] text-slate-500 italic">(Steps: 30m, 60m, 90m, 120m...)</span>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
