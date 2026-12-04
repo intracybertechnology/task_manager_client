@@ -433,6 +433,10 @@ export default function AppLayout() {
               </NavLink>
               <NavLink
                 to="/admin/attendance"
+                // Exact match only. Without this, React Router also treats this
+                // link as active on /admin/attendance/history, because that path
+                // starts with this one.
+                end
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${
                     isActive
