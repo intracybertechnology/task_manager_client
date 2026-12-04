@@ -62,6 +62,9 @@ export const taskApi = {
   removeAssignee: (id, assigneeId) => api.delete(`/tasks/${id}/assignees/${assigneeId}`),
   addComment: (id, comment, task_assignee_id) =>
     api.post(`/tasks/${id}/comments`, { comment, task_assignee_id }),
+  // Follow-ups: a manager's reminder to come back to a task
+  setFollowup: (taskId, due_date, note) => api.post(`/tasks/${taskId}/followup`, { due_date, note }),
+  markFollowupDone: (followupId) => api.patch(`/tasks/followups/${followupId}/done`),
 };
 
 export const worklogApi = {
@@ -103,7 +106,12 @@ export const adminApi = {
     api.post(`/users/${id}/reset-password`, { new_password }),
   setManagerTeam: (managerId, employee_ids) =>
     api.post(`/users/${managerId}/team`, { employee_ids }),
+  // What saving this team would do, without saving it.
+  previewManagerTeam: (managerId, employee_ids) =>
+    api.post(`/users/${managerId}/team/preview`, { employee_ids }),
   getManagerTeam: (managerId) => api.get(`/users/${managerId}/team`),
+  // How many active employees have no manager.
+  getWithoutManagerCount: () => api.get('/users/without-manager/count'),
   getDepartments: () => api.get('/departments'),
   createDepartment: (data) => api.post('/departments', data),
 };

@@ -1,8 +1,9 @@
-import { LoadingSkeleton } from '../../components/ui/feedback';
+import { LoadingSkeleton, notify, confirmDialog } from '../../components/ui/feedback';
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { adminApi } from '../../lib/api';
 import { formatMinutes } from '../../lib/utils';
+import { teamChangeMessage, fullName, roleChangeQuestion } from './team-words';
 import {
   ArrowLeft,
   User,
@@ -13,7 +14,10 @@ import {
   ChevronDown,
   ChevronRight,
   TrendingUp,
+  UserCog,
 } from 'lucide-react';
+
+const ROLE_LABELS = { EMPLOYEE: 'Employee', MANAGER: 'Manager', ADMIN: 'Admin' };
 
 const STATUS_COLORS = {
   TODO: 'bg-slate-100 text-slate-700',
@@ -63,6 +67,27 @@ export default function AdminUserOverviewPage() {
 
   const { user, reports, task_assignments, summary } = data;
 
+  // Change this person's role. Asks first, naming anyone whose team is affected.
+  const changeRole = async (nextRole) => {
+    if (!nextRole || nextRole === user.role) return;
+    const ok = await confirmDialog(roleChangeQuestion(user, nextRole, ROLE_LABELS));
+    if (!ok) return;
+    try {
+      const res = await adminApi.updateUser(user.id, { role: nextRole });
+      const message = teamChangeMessage(user, res.data);
+      if (message) notify.info(message);
+      else notify.success(`Role changed to ${ROLE_LABELS[nextRole]}.`);
+      // Read the profile again: the role, the team and the page's tabs all follow it.
+      setLoading(true);
+      const fresh = await adminApi.getUserOverview(userId);
+      setData(fresh.data);
+    } catch (err) {
+      notify.error(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       {/* Back */}
@@ -105,10 +130,64 @@ export default function AdminUserOverviewPage() {
               <Building2 className="w-3 h-3" />
               {user.department?.name || 'No department assigned'}
             </p>
+            {/* The Manager line always shows for an employee, so a missing manager
+                is visible instead of simply absent. */}
+            {user.role === 'EMPLOYEE' && (
+              <p className="text-xs mt-0.5 flex items-center gap-1.5">
+                <User className="w-3 h-3 text-slate-500" />
+                {(user.reportingManagers || []).length > 0 ? (
+                  <span className="text-slate-500">
+                    Manager{' '}
+                    {user.reportingManagers.map((m) => (
+                      <Link
+                        key={m.id}
+                        to={`/admin/users/${m.id}/overview`}
+                        className="font-semibold text-slate-800 hover:text-brand"
+                      >
+                        {fullName(m)}
+                      </Link>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="font-semibold text-red-700">No manager yet</span>
+                )}
+              </p>
+            )}
+            {user.role === 'MANAGER' && (
+              <p className="text-xs mt-0.5 flex items-center gap-1.5">
+                <User className="w-3 h-3 text-slate-500" />
+                <span className="text-slate-500">
+                  Leads {(user.managedEmployees || []).length}{' '}
+                  {(user.managedEmployees || []).length === 1 ? 'person' : 'people'}
+                </span>
+              </p>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap gap-3">
+          {/* Change role. The options are the two other roles; the current one is
+              left out, because choosing it would change nothing. */}
+          <div className="relative flex items-center">
+            <UserCog className="w-3.5 h-3.5 text-slate-500 absolute left-3 pointer-events-none" />
+            <select
+              value=""
+              onChange={(e) => changeRole(e.target.value)}
+              aria-label={`Change role for ${fullName(user)}`}
+              className="pl-8 pr-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-sm transition cursor-pointer"
+            >
+              <option value="" disabled>
+                Change role...
+              </option>
+              {Object.entries(ROLE_LABELS)
+                .filter(([value]) => value !== user.role)
+                .map(([value, label]) => (
+                  <option key={value} value={value}>
+                    Make {label}
+                  </option>
+                ))}
+            </select>
+          </div>
           <Link
             to={`/admin/worklogs?employee_id=${user.id}`}
             className="px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold shadow-sm transition"
@@ -379,48 +458,31 @@ export default function AdminUserOverviewPage() {
         </div>
       )}
 
-      {/* Relationships: for managers show their team; for employees show their managers */}
-      {user.role === 'MANAGER' && (user.managedEmployees?.length ?? 0) > 0 && (
+      {/* A manager's team. Always shown for a manager: an empty team is a fact
+          worth seeing, not something to hide. */}
+      {user.role === 'MANAGER' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <h3 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
-            <User className="w-4 h-4 text-brand" /> Direct Reports ({user.managedEmployees.length})
+            <User className="w-4 h-4 text-brand" /> Direct Reports ({(user.managedEmployees || []).length})
           </h3>
-          <div className="flex flex-wrap gap-2">
-            {user.managedEmployees.map((emp) => (
-              <Link
-                key={emp.id}
-                to={`/admin/users/${emp.id}/overview`}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-brand-light hover:border-brand transition"
-              >
-                <span className="text-xs font-semibold text-slate-800">
-                  {emp.first_name} {emp.last_name}
-                </span>
-                <ChevronRight className="w-3 h-3 text-slate-500" />
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {user.role === 'EMPLOYEE' && (user.reportingManagers?.length ?? 0) > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-          <h3 className="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
-            <User className="w-4 h-4 text-brand" /> Reporting Managers
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            {user.reportingManagers.map((mgr) => (
-              <Link
-                key={mgr.id}
-                to={`/admin/users/${mgr.id}/overview`}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-brand-light hover:border-brand transition"
-              >
-                <span className="text-xs font-semibold text-slate-800">
-                  {mgr.first_name} {mgr.last_name}
-                </span>
-                <ChevronRight className="w-3 h-3 text-slate-500" />
-              </Link>
-            ))}
-          </div>
+          {(user.managedEmployees || []).length === 0 ? (
+            <p className="text-xs text-slate-500">
+              This manager leads nobody yet. Use Configure Scope on the Users page to add a team.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {user.managedEmployees.map((emp) => (
+                <Link
+                  key={emp.id}
+                  to={`/admin/users/${emp.id}/overview`}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 hover:bg-brand-light hover:border-brand transition"
+                >
+                  <span className="text-xs font-semibold text-slate-800">{fullName(emp)}</span>
+                  <ChevronRight className="w-3 h-3 text-slate-500" />
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1,11 +1,12 @@
 import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
+import FollowupRow from '../../components/ui/followup-row';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { taskApi, managerApi, adminApi, projectApi, libraryApi } from '../../lib/api';
 import {
-  Plus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock,
+  Plus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing,
 } from 'lucide-react';
 
 const STATUS_FILTERS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
@@ -53,6 +54,9 @@ export default function ManagerTasksPage() {
   const [searchInput, setSearchInput] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  // "Follow-ups due": this manager's follow-ups whose date has arrived and that
+  // are still waiting to be marked done. Off by default.
+  const [followupFilter, setFollowupFilter] = useState(false);
   const [sort, setSort] = useState('date');
   const [dir, setDir] = useState('desc');
   const [page, setPage] = useState(1);
@@ -69,6 +73,25 @@ export default function ManagerTasksPage() {
 
   const [selectedTask, setSelectedTask] = useState(null);
   const [commentText, setCommentText] = useState('');
+  // The follow-up shown in the popup, kept on its own so saving one does not
+  // need the whole task to be fetched again.
+  const [popupFollowup, setPopupFollowup] = useState(null);
+
+  // Opening a task, from the list or from a link. The follow-up comes with it.
+  const openTask = (task) => {
+    setPopupFollowup(task?.followup || null);
+    setSelectedTask(task);
+  };
+  const closeTask = () => {
+    setSelectedTask(null);
+    setPopupFollowup(null);
+  };
+  // After a follow-up changes: update the popup, and the list row it belongs to.
+  const followupChanged = (followup) => {
+    setPopupFollowup(followup);
+    setRows((rs) => rs.map((t) => (t.id === followup.task_id ? { ...t, followup } : t)));
+    setSelectedTask((t) => (t && t.id === followup.task_id ? { ...t, followup } : t));
+  };
 
   const loadData = useCallback(async () => {
     try {
@@ -78,6 +101,7 @@ export default function ManagerTasksPage() {
           page, limit, sort, dir,
           ...(priorityFilter !== 'ALL' ? { priority: priorityFilter } : {}),
           ...(search ? { search } : {}),
+          ...(followupFilter ? { followup: 'due' } : {}),
         }),
         isAdmin ? adminApi.getUsers({ is_active: true }) : managerApi.getTeam(),
         projectApi.list(),
@@ -92,7 +116,7 @@ export default function ManagerTasksPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, sort, dir, priorityFilter, search, isAdmin]);
+  }, [page, sort, dir, priorityFilter, search, followupFilter, isAdmin]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -102,7 +126,7 @@ export default function ManagerTasksPage() {
     (async () => {
       try {
         const res = await taskApi.getById(openId);
-        setSelectedTask(res.data);
+        openTask(res.data);
       } catch (err) {
         notify.error(err.message);
       } finally {
@@ -227,13 +251,32 @@ export default function ManagerTasksPage() {
           <option value="ALL">Any assignee status</option>
           {STATUS_FILTERS.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
         </select>
+        <button
+          type="button"
+          onClick={() => { setFollowupFilter((v) => !v); setPage(1); }}
+          aria-pressed={followupFilter}
+          title="Tasks with a follow-up due today or overdue, still waiting to be marked done"
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition ${
+            followupFilter
+              ? 'bg-brand text-white border-brand'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-brand-light'
+          }`}
+        >
+          <BellRing className="w-3.5 h-3.5" /> Follow-ups due
+        </button>
       </div>
 
       {loading ? <LoadingSkeleton /> : filtered.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-200 p-12 text-center">
           <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-600 font-medium">No tasks found</p>
-          <p className="text-xs text-slate-500 mt-1">Create your first task, or change the filters.</p>
+          <p className="text-slate-600 font-medium">
+            {followupFilter ? 'No follow-ups due' : 'No tasks found'}
+          </p>
+          <p className="text-xs text-slate-500 mt-1">
+            {followupFilter
+              ? 'Nothing is waiting for you today. Turn off "Follow-ups due" to see every task.'
+              : 'Create your first task, or change the filters.'}
+          </p>
         </div>
       ) : view === 'table' ? (
         <>
@@ -254,12 +297,21 @@ export default function ManagerTasksPage() {
                   {filtered.map((task) => {
                     const names = (task.assignees || []).map((a) => a.employee?.first_name).filter(Boolean);
                     return (
-                      <tr key={task.id} onClick={() => setSelectedTask(task)} className="hover:bg-slate-50 cursor-pointer transition">
+                      <tr key={task.id} onClick={() => openTask(task)} className="hover:bg-slate-50 cursor-pointer transition">
                         <td className="py-2.5 px-3 max-w-[24rem]">
                           <div className="flex items-center gap-2">
                             <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${priorityDot(task.priority)}`} />
                             <div className="min-w-0">
-                              <p className="font-semibold text-slate-900 truncate">{task.title}</p>
+                              <p className="font-semibold text-slate-900 truncate">
+                                {task.title}
+                                {/* A follow-up is waiting on this task: a small bell beside it. */}
+                                {task.followup && task.followup.status !== 'DONE' && (
+                  <BellRing
+                    title={`Follow up on ${task.followup.due_date}${task.followup.status === 'NOTIFIED' ? ' (notified)' : ''}`}
+                    className="inline w-3 h-3 ml-1.5 -mt-0.5 text-brand align-middle"
+                  />
+                                )}
+                              </p>
                               <p className="text-[10px] text-slate-500 truncate">{task.project?.name || task.description}</p>
                             </div>
                           </div>
@@ -273,7 +325,7 @@ export default function ManagerTasksPage() {
                         </td>
                         <td className="py-2.5 px-3"><ProgressChips p={task.progress} /></td>
                         <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
-                          <button onClick={() => setSelectedTask(task)} title="View details" className="p-1.5 text-slate-500 hover:text-brand hover:bg-brand-light rounded-lg transition">
+                          <button onClick={() => openTask(task)} title="View details" className="p-1.5 text-slate-500 hover:text-brand hover:bg-brand-light rounded-lg transition">
                             <Eye className="w-4 h-4" />
                           </button>
                         </td>
@@ -299,7 +351,7 @@ export default function ManagerTasksPage() {
         /* Card view: kept for assignee-by-assignee progress at a glance. */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((task) => (
-            <div key={task.id} onClick={() => setSelectedTask(task)} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between">
+            <div key={task.id} onClick={() => openTask(task)} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${priorityChip(task.priority)}`}>{task.priority}</span>
@@ -424,9 +476,10 @@ export default function ManagerTasksPage() {
         </Modal>
       )}
 
-      {/* Task Details Modal — unchanged */}
+      {/* Task Details Modal. The Follow up row sits under the comments: it is the
+          manager's own reminder, and is never shown to the people assigned. */}
       {selectedTask && (
-        <Modal open onOpenChange={(o) => { if (!o) setSelectedTask(null); }}>
+        <Modal open onOpenChange={(o) => { if (!o) closeTask(); }}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-100">
             <div className="p-6 border-b border-slate-100 flex items-start justify-between">
               <div>
@@ -434,7 +487,7 @@ export default function ManagerTasksPage() {
                 <h2 className="text-xl font-bold text-slate-900">{selectedTask.title}</h2>
                 {selectedTask.project && <p className="text-xs text-brand font-medium mt-1">Project: {selectedTask.project.name}</p>}
               </div>
-              <button onClick={() => setSelectedTask(null)} className="text-slate-500 p-1">✕</button>
+              <button onClick={closeTask} className="text-slate-500 p-1">✕</button>
             </div>
             <div className="p-6 overflow-y-auto space-y-6 flex-1">
               <div>
@@ -473,6 +526,8 @@ export default function ManagerTasksPage() {
                   <button type="submit" className="px-4 py-2 bg-brand text-white rounded-lg text-xs font-semibold hover:bg-brand-dark">Comment</button>
                 </form>
               </div>
+
+              <FollowupRow taskId={selectedTask.id} followup={popupFollowup} onChanged={followupChanged} />
             </div>
           </div>
         </Modal>

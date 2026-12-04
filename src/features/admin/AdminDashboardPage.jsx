@@ -68,6 +68,27 @@ export default function AdminDashboardPage() {
     };
   }, [trackDate]);
 
+  // How many active employees have no manager. Shown as a warning panel when
+  // above zero: those people cannot be given work by any manager.
+  // Fetched separately from the stats, so a failure here can never blank the page.
+  // This must stay ABOVE the early return for the loading skeleton: React needs
+  // every hook to run on every render.
+  const [withoutManager, setWithoutManager] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    adminApi
+      .getWithoutManagerCount()
+      .then((res) => {
+        if (alive) setWithoutManager(Number(res.data?.count) || 0);
+      })
+      .catch(() => {
+        if (alive) setWithoutManager(null); // unknown: the panel is not shown rather than shown wrong
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   if (loading) {
     return <LoadingSkeleton />;
   }
@@ -79,6 +100,27 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-8">
+      {withoutManager > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <UserX className="w-5 h-5 text-amber-600 mt-0.5 flex-shrink-0" />
+            <div>
+              <p className="text-sm font-bold text-slate-900">
+                {withoutManager} {withoutManager === 1 ? 'person has' : 'people have'} no manager
+              </p>
+              <p className="text-xs text-slate-600 mt-0.5">
+                No manager can assign them work until one is set for them.
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/admin/users?no_manager=1"
+            className="px-4 py-2 bg-white border border-amber-300 text-amber-800 rounded-xl text-xs font-semibold shadow-sm hover:bg-amber-100 transition self-start sm:self-auto whitespace-nowrap"
+          >
+            Assign a manager
+          </Link>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Company Overview & Analytics</h1>

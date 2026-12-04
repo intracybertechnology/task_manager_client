@@ -4,6 +4,7 @@ import { Modal } from './dialog';
 import {
   CalendarCheck, CheckSquare, FileText, Users, LayoutDashboard, ArrowRight, ArrowLeft, X, Bell, KeyRound,
   Building2, Tags, Repeat, AlertTriangle, UserX, CalendarDays, ShieldAlert, Sun, Clock, Calendar,
+  BellRing, Network,
 } from 'lucide-react';
 
 // "How it works": the full reference for the signed-in person's role. Every page
@@ -26,6 +27,7 @@ import {
 const ICONS = {
   CalendarCheck, CheckSquare, FileText, Users, LayoutDashboard, Bell, KeyRound, Building2, Tags,
   Repeat, AlertTriangle, UserX, CalendarDays, ShieldAlert, Sun, Clock, Calendar,
+  BellRing, Network,
 };
 
 const closeButton =
