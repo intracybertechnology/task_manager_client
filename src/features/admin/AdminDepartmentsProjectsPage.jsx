@@ -15,6 +15,9 @@ import { Building2, FolderKanban, Plus, Pencil, Power, Play } from 'lucide-react
 //                              templates. People already in it are untouched.
 //   Project     deactivated = put on hold. Tasks and logged hours are untouched;
 //                              it just stops counting as an active project.
+//
+// Each tab is a table. "Create" and "Edit" open the same pop-up: one form,
+// filled in with the row's values when editing.
 
 const inputClass =
   'w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand';
@@ -27,8 +30,11 @@ const STATUS_STYLE = {
   COMPLETED: 'bg-brand-light text-brand-dark border-brand-light',
 };
 
-const emptyDepartment = { name: '', description: '' };
-const emptyProject = { name: '', description: '', status: 'ACTIVE' };
+// What a blank pop-up holds, per kind. A new project starts as Active.
+const BLANK_FORM = {
+  department: { name: '', description: '' },
+  project: { name: '', description: '', status: 'ACTIVE' },
+};
 
 export default function AdminDepartmentsProjectsPage() {
   const [tab, setTab] = useState('departments');
@@ -37,15 +43,11 @@ export default function AdminDepartmentsProjectsPage() {
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Create forms
-  const [newDepartment, setNewDepartment] = useState(emptyDepartment);
-  const [newProject, setNewProject] = useState(emptyProject);
-  const [creating, setCreating] = useState(null); // 'department' | 'project'
-
-  // Edit: the row being edited, in a modal
-  const [editing, setEditing] = useState(null); // { kind, id }
-  const [editForm, setEditForm] = useState({});
-  const [savingEdit, setSavingEdit] = useState(false);
+  // The pop-up: closed when null. Otherwise { kind: 'department' | 'project', id },
+  // where id is null for "Create" and the row's id for "Edit".
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({});
+  const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null); // the row whose Activate/Deactivate is in flight
 
   const loadData = async () => {
@@ -69,77 +71,57 @@ export default function AdminDepartmentsProjectsPage() {
     loadData();
   }, []);
 
-  // ── Create ──────────────────────────────────────────────────────────────────
+  // ── The pop-up ─────────────────────────────────────────────────────────────
 
-  const handleCreateDepartment = async (e) => {
-    e.preventDefault();
-    const name = newDepartment.name.trim();
-    if (!name) return;
-    try {
-      setCreating('department');
-      await adminApi.createDepartment({ name, description: newDepartment.description.trim() });
-      setNewDepartment(emptyDepartment);
-      notify.success(`Department "${name}" created.`);
-      await loadData();
-    } catch (err) {
-      notify.error(err.message);
-    } finally {
-      setCreating(null);
-    }
+  const openCreate = (kind) => {
+    setForm({ ...BLANK_FORM[kind] });
+    setModal({ kind, id: null });
   };
-
-  const handleCreateProject = async (e) => {
-    e.preventDefault();
-    const name = newProject.name.trim();
-    if (!name) return;
-    try {
-      setCreating('project');
-      await projectApi.create({
-        name,
-        description: newProject.description.trim(),
-        status: newProject.status,
-      });
-      setNewProject(emptyProject);
-      notify.success(`Project "${name}" created.`);
-      await loadData();
-    } catch (err) {
-      notify.error(err.message);
-    } finally {
-      setCreating(null);
-    }
-  };
-
-  // ── Edit ────────────────────────────────────────────────────────────────────
 
   const openEdit = (kind, row) => {
-    setEditing({ kind, id: row.id });
-    setEditForm({ name: row.name, description: row.description || '', status: row.status });
+    setForm({ name: row.name, description: row.description || '', status: row.status });
+    setModal({ kind, id: row.id });
   };
 
-  const closeEdit = () => {
-    setEditing(null);
-    setEditForm({});
+  const closeModal = () => {
+    setModal(null);
+    setForm({});
   };
 
-  const handleSaveEdit = async (e) => {
+  const setField = (field, value) => setForm((f) => ({ ...f, [field]: value }));
+
+  // ── Save: creates when the pop-up has no id, edits when it has one ─────────
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const name = editForm.name.trim();
+    const name = form.name.trim();
     if (!name) return;
+    const description = form.description.trim();
+    const isDepartment = modal.kind === 'department';
+
     try {
-      setSavingEdit(true);
-      if (editing.kind === 'department') {
-        await adminApi.updateDepartment(editing.id, { name, description: editForm.description.trim() });
-        notify.success('Department updated.');
-      } else {
-        await projectApi.update(editing.id, { name, description: editForm.description.trim(), status: editForm.status });
+      setSaving(true);
+      if (isDepartment) {
+        if (modal.id) {
+          await adminApi.updateDepartment(modal.id, { name, description });
+          notify.success('Department updated.');
+        } else {
+          await adminApi.createDepartment({ name, description });
+          notify.success(`Department "${name}" created.`);
+        }
+      } else if (modal.id) {
+        await projectApi.update(modal.id, { name, description, status: form.status });
         notify.success('Project updated.');
+      } else {
+        await projectApi.create({ name, description, status: form.status });
+        notify.success(`Project "${name}" created.`);
       }
-      closeEdit();
+      closeModal();
       await loadData();
     } catch (err) {
       notify.error(err.message);
     } finally {
-      setSavingEdit(false);
+      setSaving(false);
     }
   };
 
@@ -187,16 +169,39 @@ export default function AdminDepartmentsProjectsPage() {
     }
   };
 
+  // ── What the header and the pop-up say ─────────────────────────────────────
+
+  const onDepartments = tab === 'departments';
+
   const activeDepartments = departments.filter((d) => d.is_active !== false).length;
   const inactiveDepartments = departments.length - activeDepartments;
+  const activeProjects = projects.filter((p) => p.status === 'ACTIVE').length;
+  const onHoldProjects = projects.filter((p) => p.status === 'ON_HOLD').length;
+
+  const isDepartmentModal = modal?.kind === 'department';
+  const isEditing = modal?.id != null;
+  const noun = isDepartmentModal ? 'Department' : 'Project';
+  const ModalIcon = isDepartmentModal ? Building2 : FolderKanban;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Departments &amp; Projects</h1>
-        <p className="text-sm text-slate-500 mt-1">
-          Create and edit departments and projects. Neither is ever deleted: deactivate one to retire it.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Departments &amp; Projects</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Create and edit departments and projects. Neither is ever deleted: deactivate one to retire it.
+          </p>
+        </div>
+
+        {/* One button, for whichever tab is open. */}
+        <button
+          type="button"
+          onClick={() => openCreate(onDepartments ? 'department' : 'project')}
+          className="px-4 py-2 bg-brand hover:bg-brand-dark text-white rounded-xl text-xs font-semibold shadow-sm transition flex items-center gap-2 self-start"
+        >
+          <Plus className="w-4 h-4" />
+          {onDepartments ? 'Create Department' : 'Create Project'}
+        </button>
       </div>
 
       {/* Tabs */}
@@ -223,309 +228,215 @@ export default function AdminDepartmentsProjectsPage() {
         <LoadingSkeleton />
       ) : (
         <>
-          {tab === 'departments' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Create */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm self-start">
-                <h2 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-brand" /> New department
-                </h2>
-                <form onSubmit={handleCreateDepartment} className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Name</label>
-                    <input
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={100}
-                      value={newDepartment.name}
-                      onChange={(e) => setNewDepartment({ ...newDepartment, name: e.target.value })}
-                      placeholder="e.g. Finance"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                      Description <span className="text-slate-400 normal-case font-normal">(optional)</span>
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={1000}
-                      value={newDepartment.description}
-                      onChange={(e) => setNewDepartment({ ...newDepartment, description: e.target.value })}
-                      placeholder="What this department does"
-                      className={inputClass}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={creating !== null}
-                    className="px-4 py-2 bg-brand hover:bg-brand-dark text-white rounded-lg text-xs font-semibold shadow-sm transition disabled:opacity-50 inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    {creating === 'department' ? 'Adding…' : 'Add department'}
-                  </button>
-                </form>
+          {/* ── Departments table ── */}
+          {onDepartments && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">Departments</h3>
+                <span className="text-[11px] text-slate-500">
+                  {activeDepartments} active
+                  {inactiveDepartments > 0 && ` · ${inactiveDepartments} deactivated`}
+                </span>
               </div>
-
-              {/* List */}
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-900">Departments</h3>
-                  <span className="text-[11px] text-slate-500">
-                    {activeDepartments} active
-                    {inactiveDepartments > 0 && ` · ${inactiveDepartments} deactivated`}
-                  </span>
-                </div>
-                {departments.length === 0 ? (
-                  <p className="px-6 py-10 text-center text-xs text-slate-500">No departments yet. Add the first one with the form.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase tracking-wider">
-                        <tr>
-                          <th className="py-3 px-4 font-bold">Department</th>
-                          <th className="py-3 px-4 font-bold">Members</th>
-                          <th className="py-3 px-4 font-bold">Status</th>
-                          <th className="py-3 px-4 font-bold text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {departments.map((d) => {
-                          const inactive = d.is_active === false;
-                          return (
-                            <tr key={d.id} className={`hover:bg-slate-50 transition ${inactive ? 'bg-slate-50/60' : ''}`}>
-                              <td className="py-3 px-4">
-                                <span className={`font-semibold block ${inactive ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
-                                  {d.name}
-                                </span>
-                                {d.description && (
-                                  <span className="text-[11px] text-slate-500 block mt-0.5">{d.description}</span>
-                                )}
-                              </td>
-                              <td
-                                className="py-3 px-4 text-slate-600"
-                                title={(d.users || []).map((u) => `${u.first_name} ${u.last_name}`).join(', ')}
+              {departments.length === 0 ? (
+                <p className="px-6 py-10 text-center text-xs text-slate-500">
+                  No departments yet. Click "Create Department" to add the first one.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase tracking-wider">
+                      <tr>
+                        <th className="py-3 px-4 font-bold">Department</th>
+                        <th className="py-3 px-4 font-bold">Members</th>
+                        <th className="py-3 px-4 font-bold">Status</th>
+                        <th className="py-3 px-4 font-bold text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {departments.map((d) => {
+                        const inactive = d.is_active === false;
+                        return (
+                          <tr key={d.id} className={`hover:bg-slate-50 transition ${inactive ? 'bg-slate-50/60' : ''}`}>
+                            <td className="py-3 px-4">
+                              <span className={`font-semibold block ${inactive ? 'text-slate-400 line-through' : 'text-slate-900'}`}>
+                                {d.name}
+                              </span>
+                              {d.description && (
+                                <span className="text-[11px] text-slate-500 block mt-0.5">{d.description}</span>
+                              )}
+                            </td>
+                            <td
+                              className="py-3 px-4 text-slate-600"
+                              title={(d.users || []).map((u) => `${u.first_name} ${u.last_name}`).join(', ')}
+                            >
+                              {d.users?.length || 0}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
+                                  inactive ? 'bg-slate-100 text-slate-500' : 'bg-emerald-50 text-emerald-700'
+                                }`}
                               >
-                                {d.users?.length || 0}
-                              </td>
-                              <td className="py-3 px-4">
-                                <span
-                                  className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
-                                    inactive ? 'bg-slate-100 text-slate-500' : 'bg-emerald-50 text-emerald-700'
-                                  }`}
-                                >
-                                  {inactive ? 'Inactive' : 'Active'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                                {inactive ? 'Inactive' : 'Active'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              <button
+                                type="button"
+                                onClick={() => openEdit('department', d)}
+                                className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 font-semibold inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleDepartment(d)}
+                                disabled={busyId === d.id}
+                                className={`px-2.5 py-1 rounded-lg font-semibold inline-flex items-center gap-1 disabled:opacity-50 ${
+                                  inactive
+                                    ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                    : 'bg-red-50 text-red-600 hover:bg-red-100'
+                                }`}
+                              >
+                                {inactive ? <Play className="w-3 h-3" /> : <Power className="w-3 h-3" />}
+                                {busyId === d.id ? '…' : inactive ? 'Reactivate' : 'Deactivate'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {inactiveDepartments > 0 && (
+                <p className="px-6 py-3 text-[11px] text-slate-500 border-t border-slate-100">
+                  A deactivated department keeps its members and its history. It just cannot be chosen for new users or new recurring templates.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* ── Projects table ── */}
+          {!onDepartments && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">Projects</h3>
+                <span className="text-[11px] text-slate-500">
+                  {activeProjects} active · {onHoldProjects} on hold
+                </span>
+              </div>
+              {projects.length === 0 ? (
+                <p className="px-6 py-10 text-center text-xs text-slate-500">
+                  No projects yet. Click "Create Project" to add the first one.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase tracking-wider">
+                      <tr>
+                        <th className="py-3 px-4 font-bold">Project</th>
+                        <th className="py-3 px-4 font-bold">Members</th>
+                        <th className="py-3 px-4 font-bold">Status</th>
+                        <th className="py-3 px-4 font-bold text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {projects.map((p) => {
+                        const parked = p.status === 'ON_HOLD';
+                        // Only an active project can be put on hold, and only a
+                        // parked one brought back. For Planning and Completed
+                        // the button would not mean anything, so it is not
+                        // offered; Edit is the way to change those.
+                        const togglable = p.status === 'ACTIVE' || parked;
+                        return (
+                          <tr key={p.id} className={`hover:bg-slate-50 transition ${parked ? 'bg-slate-50/60' : ''}`}>
+                            <td className="py-3 px-4">
+                              <span className={`font-semibold block ${parked ? 'text-slate-500' : 'text-slate-900'}`}>{p.name}</span>
+                              {p.description && (
+                                <span className="text-[11px] text-slate-500 block mt-0.5">{p.description}</span>
+                              )}
+                            </td>
+                            <td
+                              className="py-3 px-4 text-slate-600"
+                              title={(p.members || []).map((m) => `${m.first_name} ${m.last_name}`).join(', ')}
+                            >
+                              {p.members?.length || 0}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${STATUS_STYLE[p.status] || STATUS_STYLE.PLANNING}`}>
+                                {STATUS_LABEL[p.status] || p.status}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              <button
+                                type="button"
+                                onClick={() => openEdit('project', p)}
+                                className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 font-semibold inline-flex items-center gap-1"
+                              >
+                                <Pencil className="w-3 h-3" /> Edit
+                              </button>
+                              {togglable ? (
                                 <button
                                   type="button"
-                                  onClick={() => openEdit('department', d)}
-                                  className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 font-semibold inline-flex items-center gap-1"
-                                >
-                                  <Pencil className="w-3 h-3" /> Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleDepartment(d)}
-                                  disabled={busyId === d.id}
+                                  onClick={() => toggleProject(p)}
+                                  disabled={busyId === p.id}
                                   className={`px-2.5 py-1 rounded-lg font-semibold inline-flex items-center gap-1 disabled:opacity-50 ${
-                                    inactive
+                                    parked
                                       ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                                       : 'bg-red-50 text-red-600 hover:bg-red-100'
                                   }`}
                                 >
-                                  {inactive ? <Play className="w-3 h-3" /> : <Power className="w-3 h-3" />}
-                                  {busyId === d.id ? '…' : inactive ? 'Reactivate' : 'Deactivate'}
+                                  {parked ? <Play className="w-3 h-3" /> : <Power className="w-3 h-3" />}
+                                  {busyId === p.id ? '…' : parked ? 'Reactivate' : 'Deactivate'}
                                 </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                {inactiveDepartments > 0 && (
-                  <p className="px-6 py-3 text-[11px] text-slate-500 border-t border-slate-100">
-                    A deactivated department keeps its members and its history. It just cannot be chosen for new users or new recurring templates.
-                  </p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {tab === 'projects' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Create */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm self-start">
-                <h2 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
-                  <FolderKanban className="w-4 h-4 text-brand" /> New project
-                </h2>
-                <form onSubmit={handleCreateProject} className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Name</label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={255}
-                      value={newProject.name}
-                      onChange={(e) => setNewProject({ ...newProject, name: e.target.value })}
-                      placeholder="e.g. Mobile Redesign"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">
-                      Description <span className="text-slate-400 normal-case font-normal">(optional)</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={newProject.description}
-                      onChange={(e) => setNewProject({ ...newProject, description: e.target.value })}
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Status</label>
-                    <select
-                      value={newProject.status}
-                      onChange={(e) => setNewProject({ ...newProject, status: e.target.value })}
-                      className={inputClass}
-                    >
-                      <option value="PLANNING">Planning</option>
-                      <option value="ACTIVE">Active</option>
-                      <option value="ON_HOLD">On hold</option>
-                      <option value="COMPLETED">Completed</option>
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={creating !== null}
-                    className="px-4 py-2 bg-brand hover:bg-brand-dark text-white rounded-lg text-xs font-semibold shadow-sm transition disabled:opacity-50 inline-flex items-center gap-1.5"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    {creating === 'project' ? 'Adding…' : 'Add project'}
-                  </button>
-                </form>
-              </div>
-
-              {/* List */}
-              <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-900">Projects</h3>
-                  <span className="text-[11px] text-slate-500">
-                    {projects.filter((p) => p.status === 'ACTIVE').length} active ·{' '}
-                    {projects.filter((p) => p.status === 'ON_HOLD').length} on hold
-                  </span>
-                </div>
-                {projects.length === 0 ? (
-                  <p className="px-6 py-10 text-center text-xs text-slate-500">No projects yet. Add the first one with the form.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 uppercase tracking-wider">
-                        <tr>
-                          <th className="py-3 px-4 font-bold">Project</th>
-                          <th className="py-3 px-4 font-bold">Members</th>
-                          <th className="py-3 px-4 font-bold">Status</th>
-                          <th className="py-3 px-4 font-bold text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {projects.map((p) => {
-                          const parked = p.status === 'ON_HOLD';
-                          // Only an active project can be put on hold, and only a
-                          // parked one brought back. For Planning and Completed
-                          // the button would not mean anything, so it is not
-                          // offered; Edit is the way to change those.
-                          const togglable = p.status === 'ACTIVE' || parked;
-                          return (
-                            <tr key={p.id} className={`hover:bg-slate-50 transition ${parked ? 'bg-slate-50/60' : ''}`}>
-                              <td className="py-3 px-4">
-                                <span className={`font-semibold block ${parked ? 'text-slate-500' : 'text-slate-900'}`}>{p.name}</span>
-                                {p.description && (
-                                  <span className="text-[11px] text-slate-500 block mt-0.5">{p.description}</span>
-                                )}
-                              </td>
-                              <td
-                                className="py-3 px-4 text-slate-600"
-                                title={(p.members || []).map((m) => `${m.first_name} ${m.last_name}`).join(', ')}
-                              >
-                                {p.members?.length || 0}
-                              </td>
-                              <td className="py-3 px-4">
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${STATUS_STYLE[p.status] || STATUS_STYLE.PLANNING}`}>
-                                  {STATUS_LABEL[p.status] || p.status}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                                <button
-                                  type="button"
-                                  onClick={() => openEdit('project', p)}
-                                  className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 font-semibold inline-flex items-center gap-1"
+                              ) : (
+                                <span
+                                  className="text-[10px] text-slate-400 italic px-1"
+                                  title="Use Edit to change the status."
                                 >
-                                  <Pencil className="w-3 h-3" /> Edit
-                                </button>
-                                {togglable ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleProject(p)}
-                                    disabled={busyId === p.id}
-                                    className={`px-2.5 py-1 rounded-lg font-semibold inline-flex items-center gap-1 disabled:opacity-50 ${
-                                      parked
-                                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                        : 'bg-red-50 text-red-600 hover:bg-red-100'
-                                    }`}
-                                  >
-                                    {parked ? <Play className="w-3 h-3" /> : <Power className="w-3 h-3" />}
-                                    {busyId === p.id ? '…' : parked ? 'Reactivate' : 'Deactivate'}
-                                  </button>
-                                ) : (
-                                  <span
-                                    className="text-[10px] text-slate-400 italic px-1"
-                                    title="Use Edit to change the status."
-                                  >
-                                    {STATUS_LABEL[p.status]}
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                {projects.some((p) => p.status === 'ON_HOLD') && (
-                  <p className="px-6 py-3 text-[11px] text-slate-500 border-t border-slate-100">
-                    A project on hold keeps its tasks and logged hours. It just stops counting as an active project.
-                  </p>
-                )}
-              </div>
+                                  {STATUS_LABEL[p.status]}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {onHoldProjects > 0 && (
+                <p className="px-6 py-3 text-[11px] text-slate-500 border-t border-slate-100">
+                  A project on hold keeps its tasks and logged hours. It just stops counting as an active project.
+                </p>
+              )}
             </div>
           )}
         </>
       )}
 
-      {/* ── Edit modal (a department or a project) ──────────────────────────── */}
-      {editing && (
-        <Modal open onOpenChange={(o) => { if (!o) closeEdit(); }}>
+      {/* ── The pop-up: Create and Edit share it ─────────────────────────────── */}
+      {modal && (
+        <Modal open onOpenChange={(o) => { if (!o) closeModal(); }}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 border border-slate-100">
-            <h2 className="text-base font-bold text-slate-900 mb-4">
-              Edit {editing.kind}
+            <h2 className="text-base font-bold text-slate-900 mb-4 flex items-center gap-2">
+              <ModalIcon className="w-4 h-4 text-brand" />
+              {isEditing ? 'Edit' : 'Create'} {noun}
             </h2>
-            <form onSubmit={handleSaveEdit} className="space-y-3">
+            <form onSubmit={handleSubmit} className="space-y-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Name</label>
                 <input
                   type="text"
                   required
+                  autoFocus
                   minLength={2}
-                  maxLength={editing.kind === 'department' ? 100 : 255}
-                  value={editForm.name}
-                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  maxLength={isDepartmentModal ? 100 : 255}
+                  value={form.name}
+                  onChange={(e) => setField('name', e.target.value)}
+                  placeholder={isDepartmentModal ? 'e.g. Finance' : 'e.g. Mobile Redesign'}
                   className={inputClass}
                 />
               </div>
@@ -536,40 +447,43 @@ export default function AdminDepartmentsProjectsPage() {
                 <input
                   type="text"
                   maxLength={1000}
-                  value={editForm.description}
-                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  value={form.description}
+                  onChange={(e) => setField('description', e.target.value)}
+                  placeholder={isDepartmentModal ? 'What this department does' : 'What this project is for'}
                   className={inputClass}
                 />
               </div>
-              {editing.kind === 'project' && (
+              {!isDepartmentModal && (
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Status</label>
                   <select
-                    value={editForm.status}
-                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                    value={form.status}
+                    onChange={(e) => setField('status', e.target.value)}
                     className={inputClass}
                   >
-                    <option value="PLANNING">Planning</option>
-                    <option value="ACTIVE">Active</option>
-                    <option value="ON_HOLD">On hold</option>
-                    <option value="COMPLETED">Completed</option>
+                    {Object.entries(STATUS_LABEL).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
               <div className="pt-4 flex items-center justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={closeEdit}
+                  onClick={closeModal}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={savingEdit}
-                  className="px-5 py-2 bg-brand hover:bg-brand-dark text-white rounded-lg text-xs font-semibold shadow-sm disabled:opacity-50"
+                  disabled={saving}
+                  className="px-5 py-2 bg-brand hover:bg-brand-dark text-white rounded-lg text-xs font-semibold shadow-sm disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
-                  {savingEdit ? 'Saving…' : 'Save changes'}
+                  {isEditing ? <Pencil className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  {saving ? 'Saving…' : isEditing ? 'Save changes' : `Create ${noun}`}
                 </button>
               </div>
             </form>
