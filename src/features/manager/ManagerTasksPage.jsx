@@ -2,16 +2,15 @@ import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import FollowupRow from '../../components/ui/followup-row';
 import HoldRow from '../../components/ui/hold-row';
+import TaskFilters from '../../components/ui/task-filters';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { taskApi, managerApi, adminApi, projectApi, libraryApi } from '../../lib/api';
 import { formatMinutes } from '../../lib/utils';
 import {
-  Plus, Minus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing, PauseCircle,
+  Plus, Minus, Eye, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing, FolderKanban, PauseCircle,
 } from 'lucide-react';
-
-const STATUS_FILTERS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
 
 const priorityChip = (p) =>
   p === 'URGENT' ? 'bg-red-100 text-red-700 border-red-200'
@@ -51,6 +50,79 @@ const ProgressChips = ({ p }) => {
   );
 };
 
+// Tasks grouped by project. Each group is one table, under a heading with the
+// project's name and how many of its tasks are in the current selection. Tasks
+// with no project sit in a group of their own at the end.
+//
+// The groups are built from the rows on this page, not from every task: the
+// page count and the "N tasks" total stay those of the whole selection.
+const GroupedByProject = ({ rows, onOpen }) => {
+  const groups = [];
+  const byId = new Map();
+  rows.forEach((t) => {
+    const key = t.project?.id || null;
+    if (!byId.has(key)) {
+      const group = { id: key, name: t.project?.name || 'No project', rows: [] };
+      byId.set(key, group);
+      groups.push(group);
+    }
+    byId.get(key).rows.push(t);
+  });
+  // Named projects first, in the order they appear; "No project" last.
+  groups.sort((a, b) => (a.id === null) - (b.id === null));
+
+  const cell = 'py-2.5 px-3';
+  return (
+    <div className="space-y-4">
+      {groups.map((g) => (
+        <div key={g.id || 'none'} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center gap-2">
+            <FolderKanban className={`w-4 h-4 ${g.id ? 'text-brand' : 'text-slate-400'}`} />
+            <h3 className="text-sm font-bold text-slate-900">{g.name}</h3>
+            <span className="text-[11px] text-slate-500">· {g.rows.length} task{g.rows.length === 1 ? '' : 's'}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50/60 border-b border-slate-100">
+                <tr>
+                  <th className={`${cell} font-bold text-slate-500 uppercase tracking-wider`}>Task</th>
+                  <th className={`${cell} font-bold text-slate-500 uppercase tracking-wider`}>Priority</th>
+                  <th className={`${cell} font-bold text-slate-500 uppercase tracking-wider`}>Date</th>
+                  <th className={`${cell} font-bold text-slate-500 uppercase tracking-wider`}>Assignees</th>
+                  <th className={`${cell} font-bold text-slate-500 uppercase tracking-wider`}>Progress</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {g.rows.map((task) => (
+                  <tr key={task.id} onClick={() => onOpen(task)} className="hover:bg-slate-50 cursor-pointer transition">
+                    <td className={`${cell} max-w-[24rem]`}>
+                      <p className="font-semibold text-slate-900 truncate">{task.title}</p>
+                      {task.held && (
+                        <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-amber-800">
+                          <PauseCircle className="w-3 h-3" />
+                          Held until {task.hold_until}
+                        </p>
+                      )}
+                    </td>
+                    <td className={cell}>
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${priorityChip(task.priority)}`}>{task.priority}</span>
+                    </td>
+                    <td className={`${cell} text-slate-600 whitespace-nowrap`}>{task.task_date || task.due_date || '—'}</td>
+                    <td className={`${cell} text-slate-600`}>
+                      {(task.assignees || []).map((a) => a.employee?.first_name).filter(Boolean).join(', ') || '—'}
+                    </td>
+                    <td className={cell}><ProgressChips p={task.progress} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+
 export default function ManagerTasksPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
@@ -63,16 +135,44 @@ export default function ManagerTasksPage() {
   const [library, setLibrary] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const [view, setView] = useState('table'); // table | cards
+  const [view, setView] = useState('table'); // table | cards | grouped
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState('ALL');
+
   // "Follow-ups due": this manager's follow-ups whose date has arrived and that
   // are still waiting to be marked done. Off by default.
   const [followupFilter, setFollowupFilter] = useState(false);
-  // "On hold": only tasks that are parked. Off by default.
-  const [heldFilter, setHeldFilter] = useState(false);
+
+  // Which tasks to show by state. One of the chips above the list. It is a
+  // single choice rather than a set of statuses, so there is one control for it
+  // and it can never be "half on".
+  const [taskView, setTaskView] = useState('all'); // all | open | overdue | held | missed | completed
+
+  // Every taskView except "all" and "overdue" is a status filter. Written in
+  // one place, so the chips and the request cannot drift apart.
+  const VIEW_STATUSES = {
+    open: ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'MISSED'],
+    missed: ['MISSED'],
+    completed: ['COMPLETED'],
+  };
+
+  // The other filters, sent to the server. It applies them before paging, so
+  // the table, the page count and the total always agree.
+  // Arriving with ?project=<id> (from the Projects page) starts on that project.
+  const NO_FILTERS = {
+    project_id: null,
+    assignee_id: null,
+    priority: 'ALL',
+    date_from: '',
+    date_to: '',
+  };
+  const [filters, setFilters] = useState(() => {
+    const project = searchParams.get('project');
+    return project ? { ...NO_FILTERS, project_id: project } : NO_FILTERS;
+  });
+  const [summary, setSummary] = useState(null);
+  const [ignoredAssignee, setIgnoredAssignee] = useState(null);
+
   const [sort, setSort] = useState('date');
   const [dir, setDir] = useState('desc');
   const [page, setPage] = useState(1);
@@ -121,22 +221,46 @@ export default function ManagerTasksPage() {
   // Who may hold a task: an admin, or the manager who created it.
   const canHoldTask = (task) => isAdmin || task.created_by === user?.id;
 
+  // Changing any filter, or the chip, starts again from page 1: the old page
+  // number may not exist in the narrowed list.
+  const changeFilters = (next) => {
+    setFilters(next);
+    setPage(1);
+  };
+  const changeTaskView = (v) => {
+    setTaskView(v);
+    setPage(1);
+  };
+  const changeFollowups = (on) => {
+    setFollowupFilter(on);
+    setPage(1);
+  };
+
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
+      const viewStatuses = VIEW_STATUSES[taskView] || [];
       const [tasksRes, empRes, projRes] = await Promise.all([
         taskApi.listPaged({
           page, limit, sort, dir,
-          ...(priorityFilter !== 'ALL' ? { priority: priorityFilter } : {}),
+          ...(filters.project_id ? { project_id: filters.project_id } : {}),
+          ...(filters.assignee_id ? { assignee_id: filters.assignee_id } : {}),
+          ...(viewStatuses.length ? { statuses: viewStatuses.join(',') } : {}),
+          ...(filters.priority !== 'ALL' ? { priority: filters.priority } : {}),
+          ...(filters.date_from ? { date_from: filters.date_from } : {}),
+          ...(filters.date_to ? { date_to: filters.date_to } : {}),
+          ...(taskView === 'overdue' ? { overdue: 'true' } : {}),
+          ...(taskView === 'held' ? { held: 'true' } : {}),
           ...(search ? { search } : {}),
           ...(followupFilter ? { followup: 'due' } : {}),
-          ...(heldFilter ? { held: 'true' } : {}),
         }),
         isAdmin ? adminApi.getUsers({ is_active: true }) : managerApi.getTeam(),
         projectApi.list(),
       ]);
       setRows(tasksRes.data.items || []);
       setMeta({ page: tasksRes.data.page, total: tasksRes.data.total, total_pages: tasksRes.data.total_pages });
+      setSummary(tasksRes.data.summary || null);
+      setIgnoredAssignee(tasksRes.data.ignored?.assignee_id || null);
       setAssignableEmployees(isAdmin ? empRes.data.filter((u) => u.role === 'EMPLOYEE' && u.is_active) : empRes.data);
       setProjects(projRes.data);
       libraryApi.list().then((r) => setLibrary(r.data || [])).catch(() => {});
@@ -145,7 +269,7 @@ export default function ManagerTasksPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, sort, dir, priorityFilter, search, followupFilter, heldFilter, isAdmin]);
+  }, [page, sort, dir, filters, taskView, search, followupFilter, isAdmin]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -170,10 +294,10 @@ export default function ManagerTasksPage() {
     setPage(1);
   };
 
-  const filtered = rows.filter((t) => {
-    if (statusFilter === 'ALL') return true;
-    return (t.assignees || []).some((a) => a.status === statusFilter);
-  });
+  // The server has already applied every filter, so what came back is what is
+  // shown. (It used to be filtered by status here, after paging, which left
+  // page 1 half empty and hid tasks on later pages.)
+  const filtered = rows;
 
   const handleCreateTask = async (e) => {
     e.preventDefault();
@@ -235,6 +359,20 @@ export default function ManagerTasksPage() {
     </th>
   );
 
+  // "Showing 1–20 of 48" and the Previous / Next buttons.
+  const PageControls = () => (
+    <div className="flex items-center justify-between gap-3 text-xs text-slate-600">
+      <span>Showing {(meta.page - 1) * limit + 1}–{Math.min(meta.page * limit, meta.total)} of {meta.total}</span>
+      <div className="flex items-center gap-2">
+        <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={meta.page <= 1}
+          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 flex items-center gap-1"><ChevronLeft className="w-3.5 h-3.5" /> Prev</button>
+        <span className="font-semibold">Page {meta.page} of {meta.total_pages}</span>
+        <button onClick={() => setPage((p) => Math.min(meta.total_pages, p + 1))} disabled={meta.page >= meta.total_pages}
+          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 flex items-center gap-1">Next <ChevronRight className="w-3.5 h-3.5" /></button>
+      </div>
+    </div>
+  );
+
   const input = 'w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand';
 
   return (
@@ -255,6 +393,7 @@ export default function ManagerTasksPage() {
           <div className="flex rounded-lg border border-slate-200 overflow-hidden">
             <button onClick={() => setView('table')} title="Table view" className={`p-2 ${view === 'table' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}><LayoutList className="w-4 h-4" /></button>
             <button onClick={() => setView('cards')} title="Card view" className={`p-2 ${view === 'cards' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}><LayoutGrid className="w-4 h-4" /></button>
+            <button onClick={() => setView('grouped')} title="Grouped by project" className={`p-2 ${view === 'grouped' ? 'bg-brand text-white' : 'bg-white text-slate-600'}`}><FolderKanban className="w-4 h-4" /></button>
           </div>
           <button onClick={() => setShowCreateModal(true)} className="px-4 py-2 bg-brand hover:bg-brand-dark text-white rounded-xl text-xs font-semibold shadow-sm flex items-center gap-2">
             <Plus className="w-4 h-4" /> Create New Task
@@ -262,69 +401,39 @@ export default function ManagerTasksPage() {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-wrap items-center gap-2">
-        <form onSubmit={(e) => { e.preventDefault(); setSearch(searchInput); setPage(1); }} className="flex items-center gap-1.5 flex-1 min-w-[200px]">
-          <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
-            <input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search tasks by title or description"
-              className="w-full pl-8 pr-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-brand" />
-          </div>
-          <button type="submit" className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold">Search</button>
-          {search && <button type="button" onClick={() => { setSearch(''); setSearchInput(''); setPage(1); }} className="px-2 py-1.5 text-xs font-semibold text-slate-500">Clear</button>}
-        </form>
-        <select value={priorityFilter} onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }}
-          className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700">
-          <option value="ALL">Any priority</option>
-          {['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((p) => <option key={p} value={p}>{p}</option>)}
-        </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700">
-          <option value="ALL">Any assignee status</option>
-          {STATUS_FILTERS.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
-        </select>
-        <button
-          type="button"
-          onClick={() => { setFollowupFilter((v) => !v); setPage(1); }}
-          aria-pressed={followupFilter}
-          title="Tasks with a follow-up due today or overdue, still waiting to be marked done"
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition ${
-            followupFilter
-              ? 'bg-brand text-white border-brand'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-brand-light'
-          }`}
-        >
-          <BellRing className="w-3.5 h-3.5" /> Follow-ups due
-        </button>
-        <button
-          type="button"
-          onClick={() => { setHeldFilter((v) => !v); setPage(1); }}
-          aria-pressed={heldFilter}
-          title="Tasks you have put on hold until a later day"
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition ${
-            heldFilter
-              ? 'bg-brand text-white border-brand'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-brand-light'
-          }`}
-        >
-          <PauseCircle className="w-3.5 h-3.5" /> On hold
-        </button>
-      </div>
+      {/* One bar: search, the chips, then project / assignee / priority / date */}
+      <TaskFilters
+        filters={filters}
+        view={taskView}
+        followupsDue={followupFilter}
+        onChange={changeFilters}
+        onView={changeTaskView}
+        onFollowups={changeFollowups}
+        summary={summary}
+        projects={projects}
+        assignees={assignableEmployees}
+        ignoredAssignee={ignoredAssignee}
+        searchInput={searchInput}
+        onSearchInput={setSearchInput}
+        onSearch={() => { setSearch(searchInput); setPage(1); }}
+      />
 
       {loading ? <LoadingSkeleton /> : filtered.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-200 p-12 text-center">
           <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
           <p className="text-slate-600 font-medium">
-            {followupFilter ? 'No follow-ups due' : heldFilter ? 'No tasks on hold' : 'No tasks found'}
+            {followupFilter ? 'No follow-ups due' : `No ${taskView === 'all' ? '' : taskView} tasks found`}
           </p>
           <p className="text-xs text-slate-500 mt-1">
             {followupFilter
               ? 'Nothing is waiting for you today. Turn off "Follow-ups due" to see every task.'
-              : heldFilter
-              ? 'Nothing is parked right now. Open a task and choose "Put on hold" to park it.'
-              : 'Create your first task, or change the filters.'}
+              : taskView === 'held'
+              ? 'Nothing is parked right now. Open a task and choose "Hold" to park one.'
+              : 'No tasks match these filters. Try a wider date range, another project, or "Clear all".'}
           </p>
         </div>
+      ) : view === 'grouped' ? (
+        <GroupedByProject rows={filtered} onOpen={openTask} />
       ) : view === 'table' ? (
         <>
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
@@ -364,7 +473,7 @@ export default function ManagerTasksPage() {
                               {task.held && (
                                 <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-amber-800">
                                   <PauseCircle className="w-3 h-3" />
-                                  On hold until {task.hold_until}{task.hold_reason ? ` · ${task.hold_reason}` : ''}
+                                  Held until {task.hold_until}{task.hold_reason ? ` · ${task.hold_reason}` : ''}
                                 </p>
                               )}
                             </div>
@@ -390,16 +499,6 @@ export default function ManagerTasksPage() {
               </table>
             </div>
           </div>
-          <div className="flex items-center justify-between gap-3 text-xs text-slate-600">
-            <span>Showing {(meta.page - 1) * limit + 1}–{Math.min(meta.page * limit, meta.total)} of {meta.total}</span>
-            <div className="flex items-center gap-2">
-              <button onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={meta.page <= 1}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 flex items-center gap-1"><ChevronLeft className="w-3.5 h-3.5" /> Prev</button>
-              <span className="font-semibold">Page {meta.page} of {meta.total_pages}</span>
-              <button onClick={() => setPage((p) => Math.min(meta.total_pages, p + 1))} disabled={meta.page >= meta.total_pages}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white disabled:opacity-40 flex items-center gap-1">Next <ChevronRight className="w-3.5 h-3.5" /></button>
-            </div>
-          </div>
         </>
       ) : (
         /* Card view: kept for assignee-by-assignee progress at a glance. */
@@ -416,7 +515,7 @@ export default function ManagerTasksPage() {
                 {task.held && (
                   <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-amber-800">
                     <PauseCircle className="w-3 h-3" />
-                    On hold until {task.hold_until}{task.hold_reason ? ` · ${task.hold_reason}` : ''}
+                    Held until {task.hold_until}{task.hold_reason ? ` · ${task.hold_reason}` : ''}
                   </p>
                 )}
               </div>
@@ -438,6 +537,10 @@ export default function ManagerTasksPage() {
           ))}
         </div>
       )}
+
+      {/* The pager, under every view. It used to be under the table only, so
+          the card view could never reach page 2. */}
+      {!loading && filtered.length > 0 && <PageControls />}
 
       {/* Create Task Modal — form unchanged from before, only re-rendered below */}
       {showCreateModal && (

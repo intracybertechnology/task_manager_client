@@ -5,10 +5,14 @@ import { PauseCircle, Play, Pencil, X } from 'lucide-react';
 
 // The "Hold" row in a manager's task popup.
 //
-//   not held      a "Put on hold" button. It opens a date, an optional reason,
-//                 and Hold. The task leaves the assignees' lists until that day.
-//   held          "On hold until <date>" and the reason, with Release now and
+//   not held      a "Hold" button. It opens a date, an optional reason, and
+//                 Hold task. The task leaves the assignees' lists until that day.
+//   held          "Held until <date>" and the reason, with Release now and
 //                 Change date.
+//
+// It is called "Held", never "On hold". "On hold" is a status an employee sets
+// on their own task, which changes nothing else. Two things with one name and
+// one colour, doing different things, only confuse.
 //
 // Unlike the follow-up, this is about the people assigned: they are told when
 // a task is held and when it is released, and the task is not marked missed
@@ -49,7 +53,7 @@ export default function HoldRow({ taskId, task, canHold, onChanged }) {
       const res = await taskApi.hold(taskId, until, reason || null);
       onChanged(res.data);
       setEditing(false);
-      notify.success(`On hold until ${res.data.hold_until}.`);
+      notify.success(`Held until ${res.data.hold_until}.`);
     } catch (err) {
       notify.error(err.message);
     } finally {
@@ -128,7 +132,7 @@ export default function HoldRow({ taskId, task, canHold, onChanged }) {
       ) : isHeld ? (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-amber-900">On hold until {hold.hold_until}</p>
+            <p className="text-xs font-semibold text-amber-900">Held until {hold.hold_until}</p>
             {hold.hold_reason && <p className="text-xs text-amber-800 mt-0.5 break-words">{hold.hold_reason}</p>}
           </div>
           {canHold && (
@@ -158,7 +162,7 @@ export default function HoldRow({ taskId, task, canHold, onChanged }) {
           onClick={startEditing}
           className="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-100 flex items-center gap-1"
         >
-          <PauseCircle className="w-3 h-3" /> Put on hold
+          <PauseCircle className="w-3 h-3" /> Hold
         </button>
       ) : null}
     </div>

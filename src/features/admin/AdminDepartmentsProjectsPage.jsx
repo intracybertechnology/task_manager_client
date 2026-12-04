@@ -1,8 +1,9 @@
 import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { adminApi, projectApi } from '../../lib/api';
-import { Building2, FolderKanban, Plus, Pencil, Power, Play } from 'lucide-react';
+import { Building2, FolderKanban, Plus, Pencil, Power, Play, ListChecks } from 'lucide-react';
 
 // Departments and projects: create, edit, and retire.
 //
@@ -370,6 +371,13 @@ export default function AdminDepartmentsProjectsPage() {
                               </span>
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              {/* Opens the task page already filtered to this project. */}
+                              <Link
+                                to={`/manager/tasks?project=${p.id}`}
+                                className="px-2.5 py-1 bg-brand-light text-brand-dark rounded-lg hover:bg-brand-light font-semibold inline-flex items-center gap-1"
+                              >
+                                <ListChecks className="w-3 h-3" /> View tasks
+                              </Link>
                               <button
                                 type="button"
                                 onClick={() => openEdit('project', p)}

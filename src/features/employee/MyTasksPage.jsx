@@ -277,7 +277,7 @@ export default function MyTasksPage() {
                               {/* Parked by a manager until a later day. It leaves this list until then. */}
                               {task.hold_until && (
                                 <p className="text-[10px] font-bold text-amber-800 inline-flex items-center gap-1">
-                                  <PauseCircle className="w-3 h-3" /> On hold until {task.hold_until}
+                                  <PauseCircle className="w-3 h-3" /> Held until {task.hold_until}
                                   {task.hold_reason ? ` · ${task.hold_reason}` : ''}
                                 </p>
                               )}
@@ -355,7 +355,7 @@ export default function MyTasksPage() {
                     </span>
                     {task.hold_until && (
                       <p className="mt-1 text-[10px] font-bold text-amber-800 inline-flex items-center gap-1">
-                        <PauseCircle className="w-3 h-3" /> On hold until {task.hold_until}
+                        <PauseCircle className="w-3 h-3" /> Held until {task.hold_until}
                         {task.hold_reason ? ` · ${task.hold_reason}` : ''}
                       </p>
                     )}
