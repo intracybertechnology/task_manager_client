@@ -112,8 +112,12 @@ export const adminApi = {
   getManagerTeam: (managerId) => api.get(`/users/${managerId}/team`),
   // How many active employees have no manager.
   getWithoutManagerCount: () => api.get('/users/without-manager/count'),
-  getDepartments: () => api.get('/departments'),
+  // Departments. Only active ones by default, so the pages that pick a
+  // department for something new never offer a retired one. The managing page
+  // passes include_inactive to see them all.
+  getDepartments: (params) => api.get('/departments', { params }),
   createDepartment: (data) => api.post('/departments', data),
+  updateDepartment: (id, data) => api.patch(`/departments/${id}`, data),
 };
 
 export const projectApi = {
@@ -121,6 +125,9 @@ export const projectApi = {
   getById: (id) => api.get(`/projects/${id}`),
   create: (data) => api.post('/projects', data),
   update: (id, data) => api.patch(`/projects/${id}`, data),
+  // A project is never deleted: it is put on hold, and brought back.
+  activate: (id) => api.post(`/projects/${id}/activate`),
+  deactivate: (id) => api.post(`/projects/${id}/deactivate`),
   addMember: (id, employee_id) => api.post(`/projects/${id}/members`, { employee_id }),
   removeMember: (id, employeeId) => api.delete(`/projects/${id}/members/${employeeId}`),
 };

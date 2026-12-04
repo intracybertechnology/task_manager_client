@@ -87,6 +87,13 @@ export default function RecurringTemplatesPage() {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  // Set while editing a template whose department has been deactivated.
+  const [inactiveDepartmentName, setInactiveDepartmentName] = useState(null);
+
+  // True while the editor is open on a department that is no longer active.
+  // The server refuses to save a template pointed at one, so say so here too.
+  const currentDepartmentInactive = Boolean(inactiveDepartmentName) && form.department_id !== '';
+  const currentDepartmentName = inactiveDepartmentName || '';
 
   const load = async () => {
     try {
@@ -114,12 +121,18 @@ export default function RecurringTemplatesPage() {
 
   const openCreate = () => {
     setEditingId(null);
+    setInactiveDepartmentName(null);
     setForm({ ...emptyForm });
     setShowModal(true);
   };
 
   const openEdit = (t) => {
     setEditingId(t.id);
+    // If this template's department has been deactivated, remember its name so
+    // the select can show it honestly instead of falling back to "None".
+    setInactiveDepartmentName(
+      t.department_id && !departments.some((d) => d.id === t.department_id) ? t.department?.name || 'Unknown department' : null
+    );
     setForm({
       title: t.title,
       description: t.description || '',
@@ -152,6 +165,10 @@ export default function RecurringTemplatesPage() {
 
   const save = async (e) => {
     e.preventDefault();
+    if (currentDepartmentInactive) {
+      notify.error(`The department "${currentDepartmentName}" is deactivated. Choose another department, or None.`);
+      return;
+    }
     try {
       setSaving(true);
       const payload = {
@@ -169,6 +186,7 @@ export default function RecurringTemplatesPage() {
       else notify.success(editingId ? 'Template updated. Existing tasks are unchanged.' : `Template saved. ${r?.today_detail || ''}`.trim());
 
       setShowModal(false);
+      setInactiveDepartmentName(null);
       await load();
     } catch (err) {
       notify.error(err.message);
@@ -323,7 +341,19 @@ export default function RecurringTemplatesPage() {
                   <select value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })} className={input}>
                     <option value="">-- None --</option>
                     {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    {/* A template may still point at a department that was
+                        deactivated since. It is not in the active list, so show
+                        it here, labelled, rather than letting the select fall
+                        back to "None" and hide what the template really uses. */}
+                    {currentDepartmentInactive && (
+                      <option value={form.department_id}>{currentDepartmentName} (deactivated)</option>
+                    )}
                   </select>
+                  {currentDepartmentInactive && (
+                    <p className="text-[10px] text-amber-700 mt-1">
+                      This department is deactivated. Choose another one, or None, before saving.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Priority</label>
