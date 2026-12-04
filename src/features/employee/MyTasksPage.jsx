@@ -14,6 +14,7 @@ import {
   Repeat,
   UserPlus,
   Undo2,
+  PauseCircle,
 } from 'lucide-react';
 
 const STATUS_OPTIONS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
@@ -273,6 +274,13 @@ export default function MyTasksPage() {
                                 {task.title}
                               </p>
                               <p className="text-[10px] text-slate-500 truncate">{task.project?.name || task.description}</p>
+                              {/* Parked by a manager until a later day. It leaves this list until then. */}
+                              {task.hold_until && (
+                                <p className="text-[10px] font-bold text-amber-800 inline-flex items-center gap-1">
+                                  <PauseCircle className="w-3 h-3" /> On hold until {task.hold_until}
+                                  {task.hold_reason ? ` · ${task.hold_reason}` : ''}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -345,6 +353,12 @@ export default function MyTasksPage() {
                     <span className={`inline-block mt-1 text-[10px] font-bold px-1.5 py-0.5 rounded border ${statusChip(item.assignment_status)}`}>
                       {item.assignment_status.replace('_', ' ')}
                     </span>
+                    {task.hold_until && (
+                      <p className="mt-1 text-[10px] font-bold text-amber-800 inline-flex items-center gap-1">
+                        <PauseCircle className="w-3 h-3" /> On hold until {task.hold_until}
+                        {task.hold_reason ? ` · ${task.hold_reason}` : ''}
+                      </p>
+                    )}
                   </div>
                   <button onClick={() => setSelectedTask(item)} className="p-2 text-brand" title="View details">
                     <Eye className="w-4 h-4" />

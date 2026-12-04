@@ -1,13 +1,14 @@
 import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import FollowupRow from '../../components/ui/followup-row';
+import HoldRow from '../../components/ui/hold-row';
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { taskApi, managerApi, adminApi, projectApi, libraryApi } from '../../lib/api';
 import { formatMinutes } from '../../lib/utils';
 import {
-  Plus, Minus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing,
+  Plus, Minus, Eye, Search, ArrowUpDown, ChevronLeft, ChevronRight, LayoutList, LayoutGrid, Clock, BellRing, PauseCircle,
 } from 'lucide-react';
 
 const STATUS_FILTERS = ['TODO', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED'];
@@ -70,6 +71,8 @@ export default function ManagerTasksPage() {
   // "Follow-ups due": this manager's follow-ups whose date has arrived and that
   // are still waiting to be marked done. Off by default.
   const [followupFilter, setFollowupFilter] = useState(false);
+  // "On hold": only tasks that are parked. Off by default.
+  const [heldFilter, setHeldFilter] = useState(false);
   const [sort, setSort] = useState('date');
   const [dir, setDir] = useState('desc');
   const [page, setPage] = useState(1);
@@ -106,6 +109,18 @@ export default function ManagerTasksPage() {
     setSelectedTask((t) => (t && t.id === followup.task_id ? { ...t, followup } : t));
   };
 
+  // After a hold changes: the server sends { held, hold_until, hold_reason }.
+  // A held task leaves the default list, so the list is read again; that also
+  // refreshes the count in the header. The popup is closed, because the row it
+  // was opened from may no longer be in the list.
+  const holdChanged = async () => {
+    closeTask();
+    await loadData();
+  };
+
+  // Who may hold a task: an admin, or the manager who created it.
+  const canHoldTask = (task) => isAdmin || task.created_by === user?.id;
+
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
@@ -115,6 +130,7 @@ export default function ManagerTasksPage() {
           ...(priorityFilter !== 'ALL' ? { priority: priorityFilter } : {}),
           ...(search ? { search } : {}),
           ...(followupFilter ? { followup: 'due' } : {}),
+          ...(heldFilter ? { held: 'true' } : {}),
         }),
         isAdmin ? adminApi.getUsers({ is_active: true }) : managerApi.getTeam(),
         projectApi.list(),
@@ -129,7 +145,7 @@ export default function ManagerTasksPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, sort, dir, priorityFilter, search, followupFilter, isAdmin]);
+  }, [page, sort, dir, priorityFilter, search, followupFilter, heldFilter, isAdmin]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -280,17 +296,32 @@ export default function ManagerTasksPage() {
         >
           <BellRing className="w-3.5 h-3.5" /> Follow-ups due
         </button>
+        <button
+          type="button"
+          onClick={() => { setHeldFilter((v) => !v); setPage(1); }}
+          aria-pressed={heldFilter}
+          title="Tasks you have put on hold until a later day"
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition ${
+            heldFilter
+              ? 'bg-brand text-white border-brand'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-brand-light'
+          }`}
+        >
+          <PauseCircle className="w-3.5 h-3.5" /> On hold
+        </button>
       </div>
 
       {loading ? <LoadingSkeleton /> : filtered.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-slate-200 p-12 text-center">
           <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
           <p className="text-slate-600 font-medium">
-            {followupFilter ? 'No follow-ups due' : 'No tasks found'}
+            {followupFilter ? 'No follow-ups due' : heldFilter ? 'No tasks on hold' : 'No tasks found'}
           </p>
           <p className="text-xs text-slate-500 mt-1">
             {followupFilter
               ? 'Nothing is waiting for you today. Turn off "Follow-ups due" to see every task.'
+              : heldFilter
+              ? 'Nothing is parked right now. Open a task and choose "Put on hold" to park it.'
               : 'Create your first task, or change the filters.'}
           </p>
         </div>
@@ -329,6 +360,13 @@ export default function ManagerTasksPage() {
                                 )}
                               </p>
                               <p className="text-[10px] text-slate-500 truncate">{task.project?.name || task.description}</p>
+                              {/* Parked by a manager: say until when, and why. */}
+                              {task.held && (
+                                <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-amber-800">
+                                  <PauseCircle className="w-3 h-3" />
+                                  On hold until {task.hold_until}{task.hold_reason ? ` · ${task.hold_reason}` : ''}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -375,6 +413,12 @@ export default function ManagerTasksPage() {
                 </div>
                 <h3 className="font-semibold text-slate-900 text-base leading-snug line-clamp-2">{task.title}</h3>
                 <p className="text-xs text-slate-500 mt-1 line-clamp-2">{task.description}</p>
+                {task.held && (
+                  <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-amber-800">
+                    <PauseCircle className="w-3 h-3" />
+                    On hold until {task.hold_until}{task.hold_reason ? ` · ${task.hold_reason}` : ''}
+                  </p>
+                )}
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between mb-2">
@@ -517,7 +561,8 @@ export default function ManagerTasksPage() {
       )}
 
       {/* Task Details Modal. The Follow up row sits under the comments: it is the
-          manager's own reminder, and is never shown to the people assigned. */}
+          manager's own reminder, and is never shown to the people assigned.
+          The Hold row is next to it: holding a task is about the people assigned. */}
       {selectedTask && (
         <Modal open onOpenChange={(o) => { if (!o) closeTask(); }}>
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-100">
@@ -568,6 +613,13 @@ export default function ManagerTasksPage() {
               </div>
 
               <FollowupRow taskId={selectedTask.id} followup={popupFollowup} onChanged={followupChanged} />
+
+              <HoldRow
+                taskId={selectedTask.id}
+                task={selectedTask}
+                canHold={canHoldTask(selectedTask)}
+                onChanged={holdChanged}
+              />
             </div>
           </div>
         </Modal>

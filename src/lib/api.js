@@ -65,6 +65,9 @@ export const taskApi = {
   // Follow-ups: a manager's reminder to come back to a task
   setFollowup: (taskId, due_date, note) => api.post(`/tasks/${taskId}/followup`, { due_date, note }),
   markFollowupDone: (followupId) => api.patch(`/tasks/followups/${followupId}/done`),
+  // Hold: park a task until a day, and bring it back early
+  hold: (taskId, hold_until, reason) => api.post(`/tasks/${taskId}/hold`, { hold_until, reason }),
+  release: (taskId) => api.post(`/tasks/${taskId}/release`),
 };
 
 export const worklogApi = {
