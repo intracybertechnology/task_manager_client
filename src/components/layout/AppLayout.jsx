@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { notify } from '../ui/feedback';
 import { Modal } from '../ui/dialog';
-import AttendanceMarkButton from '../ui/attendance-mark-button';
+import PunchButton from '../ui/punch-button';
 import NotificationBell from '../ui/notification-bell';
 import DayStartPopup from '../ui/day-start-popup';
 import WelcomeGuide from '../ui/welcome-guide';
@@ -28,6 +28,7 @@ import {
   AlertTriangle,
   Sun,
   HelpCircle,
+  CalendarCheck,
 } from 'lucide-react';
 
 export default function AppLayout() {
@@ -241,6 +242,19 @@ export default function AppLayout() {
                 <Calendar className="w-4 h-4" />
                 Submitted Reports
               </NavLink>
+              <NavLink
+                to="/employee/attendance"
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${
+                    isActive
+                      ? 'bg-brand text-white font-semibold shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`
+                }
+              >
+                <CalendarCheck className="w-4 h-4" />
+                My Attendance
+              </NavLink>
             </>
           )}
 
@@ -301,6 +315,20 @@ export default function AppLayout() {
               >
                 <FileText className="w-4 h-4" />
                 Team Worklogs
+              </NavLink>
+              {/* A manager's own punch times: the same page employees have. */}
+              <NavLink
+                to="/employee/attendance"
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${
+                    isActive
+                      ? 'bg-brand text-white font-semibold shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`
+                }
+              >
+                <CalendarCheck className="w-4 h-4" />
+                My Attendance
               </NavLink>
             </>
           )}
@@ -417,6 +445,19 @@ export default function AppLayout() {
                 Attendance & Off Days
               </NavLink>
               <NavLink
+                to="/admin/attendance/history"
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${
+                    isActive
+                      ? 'bg-brand text-white font-semibold shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`
+                }
+              >
+                <CalendarCheck className="w-4 h-4" />
+                Attendance History
+              </NavLink>
+              <NavLink
                 to="/admin/recurring"
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition ${
@@ -517,6 +558,12 @@ export default function AppLayout() {
           </button>
           <img src="/taiqon-logo.png" alt="Taiqon Technologies" className="h-8 w-auto bg-white rounded p-0.5" />
           <span className="font-semibold text-sm truncate flex-1">Worklog Pro</span>
+          {/* On phones the desktop header is hidden, so Punch In / Punch Out
+              and the timer are here too. Compact: the clock or the button, with
+              the full control one tap away on the Today tab. */}
+          <div className="flex-shrink-0">
+            <PunchButton />
+          </div>
           {/* The desktop header is hidden on phones, so the bell has to be here too. */}
           <div className="text-slate-200">
             <NotificationBell />
@@ -541,7 +588,7 @@ export default function AppLayout() {
           </div>
 
           <div className="flex items-center gap-2 min-w-0">
-            <AttendanceMarkButton />
+            <PunchButton />
             <NotificationBell />
             <span className="hidden md:inline text-xs text-slate-500">Signed in as:</span>
             <span className="text-xs font-semibold text-slate-800 truncate">{user?.email}</span>

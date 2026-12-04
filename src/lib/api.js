@@ -81,6 +81,8 @@ export const worklogApi = {
 
 export const managerApi = {
   getTeam: () => api.get('/manager/team'),
+  // Today's punch times for the team
+  getTeamPunches: () => api.get('/manager/team/punches'),
   getDashboard: () => api.get('/manager/dashboard'),
   getSubmittedWorklogs: (params) => api.get('/manager/worklogs', { params }),
   getSubmittedReportById: (id) => api.get(`/manager/worklogs/${id}`),
@@ -116,11 +118,15 @@ export const projectApi = {
 };
 
 export const attendanceApi = {
-  // Self-service (employees and managers)
+  // Self-service (employees and managers): punch in, punch out, own history
   getMyToday: () => api.get('/attendance/me/today'),
-  markMe: () => api.post('/attendance/me/mark'),
+  punchIn: () => api.post('/attendance/me/punch-in'),
+  punchOut: () => api.post('/attendance/me/punch-out'),
+  getMyHistory: (month) => api.get('/attendance/me/history', { params: { month } }),
+  // Admin
   getTodayBoard: () => api.get('/attendance/today'),
   setStatus: (data) => api.patch('/attendance/status', data),
+  getAttendanceHistory: (params) => api.get('/attendance/history', { params }),
   // Company off days
   getOffDays: (params) => api.get('/attendance/off-days', { params }),
   addOffDay: (data) => api.post('/attendance/off-days', data),

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { taskApi, attendanceApi } from '../../lib/api';
+import { taskApi } from '../../lib/api';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import TaskDetailsModal from '../../components/ui/task-details-modal';
-import { Clock, Repeat, User, CalendarCheck, CheckCircle2, Eye } from 'lucide-react';
+import { PunchControl } from '../../components/ui/punch-button';
+import { usePunch } from '../../context/PunchContext';
+import { Clock, Repeat, User, CheckCircle2, Eye } from 'lucide-react';
 
 // The Today tab: a timeline of today's tasks, recurring and assigned, with
 // progress. Status is changed per row with the same dropdown used everywhere;
@@ -23,11 +25,12 @@ const statusClass = (status) =>
 export default function TodayPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [marking, setMarking] = useState(false);
   const [tab, setTab] = useState('recurring');
   const [savingId, setSavingId] = useState(null);
   // The task shown in the popup. Opened in place: no navigation away from Today.
   const [opened, setOpened] = useState(null);
+  // Punch In / Punch Out and the timer, the same shared state as the header.
+  const punch = usePunch();
 
   const load = async () => {
     try {
@@ -43,19 +46,6 @@ export default function TodayPage() {
   useEffect(() => {
     load();
   }, []);
-
-  const markAttendance = async () => {
-    try {
-      setMarking(true);
-      await attendanceApi.markMe();
-      notify.success('Marked present for today.');
-      await load();
-    } catch (err) {
-      notify.error(err.message);
-    } finally {
-      setMarking(false);
-    }
-  };
 
   // Optimistic status change: the row updates immediately, and is put back if
   // the server refuses, so the screen never claims something that did not happen.
@@ -105,26 +95,8 @@ export default function TodayPage() {
           <h1 className="text-2xl font-bold text-slate-900">Today</h1>
           <p className="text-sm text-slate-500 mt-1">{data.date} · your schedule for the day</p>
         </div>
-        {data.attendance_marked ? (
-          <span className="flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs font-semibold">
-            <CalendarCheck className="w-4 h-4" /> Attendance marked
-          </span>
-        ) : data.attendance_closed ? (
-          // Present is no longer possible today (an admin or the cutoff set an
-          // absence, or the cutoff has passed): show why instead of a button that
-          // would be refused.
-          <span className="flex items-center gap-1.5 text-slate-600 bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-semibold">
-            <CalendarCheck className="w-4 h-4" /> {data.attendance_label || 'Attendance closed for today'}
-          </span>
-        ) : (
-          <button
-            onClick={markAttendance}
-            disabled={marking}
-            className="px-3 py-1.5 bg-brand hover:bg-brand-dark text-white rounded-lg text-xs font-semibold disabled:opacity-50"
-          >
-            {marking ? 'Marking…' : 'Mark attendance'}
-          </button>
-        )}
+        {/* The same Punch In / timer / Punch Out control as the header. */}
+        <PunchControl punch={punch} />
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">

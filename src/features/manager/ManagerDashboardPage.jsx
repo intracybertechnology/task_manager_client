@@ -2,6 +2,7 @@ import { LoadingSkeleton } from '../../components/ui/feedback';
 import React, { useState, useEffect } from 'react';
 import { managerApi } from '../../lib/api';
 import { formatMinutes } from '../../lib/utils';
+import TeamPunchTimes from './TeamPunchTimes';
 import {
   Users,
   CheckSquare,
@@ -114,6 +115,9 @@ export default function ManagerDashboardPage() {
           </span>
         </div>
       </div>
+
+      {/* Who has punched in and out today. Loads on its own. */}
+      <TeamPunchTimes />
 
       {/* Team Roster Section */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">

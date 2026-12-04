@@ -2,7 +2,7 @@ import { Modal } from '../../components/ui/dialog';
 import { notify, confirmDialog, LoadingSkeleton } from '../../components/ui/feedback';
 import React, { useState, useEffect, useCallback } from 'react';
 import { attendanceApi, adminApi } from '../../lib/api';
-import { localDateStr } from '../../lib/utils';
+import { localDateStr, formatDuration, formatTime } from '../../lib/utils';
 import {
   CalendarDays,
   CalendarCheck,
@@ -389,13 +389,33 @@ export default function AdminAttendancePage() {
                                   )}
                                 </p>
                               )}
+                              {/* Today's punch: in, out, and the time at office.
+                                  No punch yet: nothing is shown, rather than dashes. */}
+                              {p.punch && (
+                                <p className="text-[10px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                                  <span>
+                                    <span className="text-slate-400">In</span>{' '}
+                                    <span className="font-semibold text-slate-800">{formatTime(p.punch.punched_in_at)}</span>
+                                  </span>
+                                  {p.punch.status === 'OPEN' && (
+                                    <span className="font-semibold text-brand-dark">· still working</span>
+                                  )}
+                                  {p.punch.status === 'COMPLETE' && (
+                                    <>
+                                      <span>
+                                        <span className="text-slate-400">Out</span>{' '}
+                                        <span className="font-semibold text-slate-800">{formatTime(p.punch.punched_out_at)}</span>
+                                      </span>
+                                      <span className="font-semibold text-emerald-700">· {formatDuration(p.punch.duration_seconds)}</span>
+                                    </>
+                                  )}
+                                  {p.punch.status === 'MISSED_PUNCH' && (
+                                    <span className="font-semibold text-red-600">· never punched out</span>
+                                  )}
+                                </p>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5 flex-shrink-0">
-                              {p.marked_at && (
-                                <span className="text-[10px] font-semibold text-emerald-700">
-                                  {new Date(p.marked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                </span>
-                              )}
                               <select
                                 value={p.status}
                                 onChange={(e) => handleSetStatus(p, e.target.value)}

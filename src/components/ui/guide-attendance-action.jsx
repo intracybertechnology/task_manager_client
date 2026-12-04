@@ -1,71 +1,63 @@
-import React, { useEffect, useState } from 'react';
-import { attendanceApi } from '../../lib/api';
-import { notify } from './feedback';
-import { CalendarCheck, Loader2 } from 'lucide-react';
+import React from 'react';
+import { useAuth } from '../../context/AuthContext';
+import { usePunch } from '../../context/PunchContext';
+import { PunchInButton, PunchOutButton, PunchTimer } from './punch-button';
+import { CalendarCheck } from 'lucide-react';
 
-// The "mark yourself present" control used inside the welcome guide.
-// It reads and marks exactly what the header button does, so the two can
-// never disagree. A new person can do the first step without leaving the guide.
+// The Punch In control inside the welcome guide, so a new person can do the
+// first step without leaving the guide. It reads the same shared state as the
+// header, so the two can never disagree.
 export default function GuideAttendanceAction() {
-  const [state, setState] = useState(null);
-  const [sending, setSending] = useState(false);
+  const { user } = useAuth();
+  const { loading, today, status, canPunchIn } = usePunch();
 
-  const load = () =>
-    attendanceApi
-      .getMyToday()
-      .then((res) => setState(res.data))
-      .catch(() => setState(null)); // silent: the header button still works
+  // Admins do not punch.
+  if (!user || user.role === 'ADMIN') return null;
+  if (loading || !today) return null;
 
-  useEffect(() => {
-    load();
-  }, []);
+  // Still working: the clock and the way out.
+  if (status === 'OPEN') {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <PunchTimer />
+        <PunchOutButton />
+      </div>
+    );
+  }
 
-  if (!state) return null;
-
-  if (state.marked_at) {
-    const time = new Date(state.marked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  // Finished for today.
+  if (status === 'COMPLETE') {
     return (
       <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
         <CalendarCheck className="w-4 h-4 flex-shrink-0" />
-        You are marked present for today, at {time}.
+        You have punched out for today. Your time is on the My Attendance page.
       </p>
     );
   }
 
-  if (!state.can_mark) {
+  if (status === 'MISSED_PUNCH') {
     return (
       <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
         <CalendarCheck className="w-4 h-4 flex-shrink-0" />
-        {state.is_off_day
-          ? 'Today is an off day, so there is nothing to mark.'
-          : 'Attendance is closed for today. Only an admin can change it now.'}
+        This day was not punched out, so no time was recorded for it.
       </p>
     );
   }
 
-  const mark = async () => {
-    setSending(true);
-    try {
-      await attendanceApi.markMe();
-      notify.success('Marked present for today.');
-    } catch (err) {
-      notify.error(err.message);
-    } finally {
-      // Re-read either way: on success it shows the mark, on refusal it shows why.
-      await load();
-      setSending(false);
-    }
-  };
+  // No session yet: say why there is no button, or offer Punch In.
+  if (!canPunchIn) {
+    const why = today.is_off_day
+      ? 'Today is an off day, so there is nothing to punch.'
+      : today.status === 'LEAVE' || today.status === 'HALF_DAY'
+      ? 'You are on leave today, so there is no punch.'
+      : 'Punch in is closed for today. Only an admin can change it.';
+    return (
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+        <CalendarCheck className="w-4 h-4 flex-shrink-0" />
+        {why}
+      </p>
+    );
+  }
 
-  return (
-    <button
-      type="button"
-      onClick={mark}
-      disabled={sending}
-      className="flex items-center gap-1.5 px-3 py-2 bg-brand hover:bg-brand-dark text-white rounded-lg text-xs font-semibold shadow-sm transition disabled:opacity-50"
-    >
-      {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CalendarCheck className="w-3.5 h-3.5" />}
-      {sending ? 'Marking…' : 'Mark Present now'}
-    </button>
-  );
+  return <PunchInButton label="Punch In now" />;
 }

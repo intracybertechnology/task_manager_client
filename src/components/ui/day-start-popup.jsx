@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { taskApi, attendanceApi } from '../../lib/api';
+import { taskApi } from '../../lib/api';
+import { usePunch } from '../../context/PunchContext';
 import { Modal } from './dialog';
-import { notify } from './feedback';
+import { PunchInButton, PunchOutButton, PunchTimer } from './punch-button';
 import { taskSource } from '../../lib/utils';
 import { Repeat, User, CheckCircle2, Clock, CalendarCheck } from 'lucide-react';
 
@@ -18,7 +19,8 @@ export default function DayStartPopup({ hidden = false }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
-  const [marking, setMarking] = useState(false);
+  // Punch In / Punch Out come from the shared state, the same as the header.
+  const punch = usePunch();
 
   useEffect(() => {
     const load = async () => {
@@ -51,20 +53,6 @@ export default function DayStartPopup({ hidden = false }) {
     navigate(`/employee/tasks?open=${taskId}`);
   };
 
-  const markAttendance = async () => {
-    try {
-      setMarking(true);
-      await attendanceApi.markMe();
-      notify.success('Marked present for today.');
-      const res = await taskApi.myToday();
-      setData(res.data);
-    } catch (err) {
-      notify.error(err.message);
-    } finally {
-      setMarking(false);
-    }
-  };
-
   // Hidden by the guide: do not render now. The "shown" flag is only written
   // when the person closes the popup themselves, so it still appears after.
   if (hidden) return null;
@@ -72,7 +60,17 @@ export default function DayStartPopup({ hidden = false }) {
   if (!open || !data) return null;
 
   const total = data.recurring.length + data.assigned.length;
-  const showAttendance = !data.attendance_marked;
+  // The attendance row shows until the day is finished: not punched in, or
+  // still working. Once punched out there is nothing left to do about it.
+  const showPunch = punch.canPunch && punch.status !== 'COMPLETE' && punch.status !== 'MISSED_PUNCH';
+  const reloadTasks = async () => {
+    try {
+      const res = await taskApi.myToday();
+      setData(res.data);
+    } catch {
+      /* the tasks list is beside the point here; leave what is showing */
+    }
+  };
 
   const Row = ({ t }) => {
     const source = taskSource(
@@ -119,18 +117,26 @@ export default function DayStartPopup({ hidden = false }) {
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
-          {showAttendance && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
-              <p className="text-xs text-amber-900 flex items-center gap-1.5">
-                <CalendarCheck className="w-4 h-4" /> You have not marked attendance yet today.
-              </p>
-              <button
-                onClick={markAttendance}
-                disabled={marking}
-                className="px-3 py-1.5 bg-brand hover:bg-brand-dark text-white rounded-lg text-[11px] font-semibold disabled:opacity-50 whitespace-nowrap"
-              >
-                {marking ? 'Marking…' : 'Mark present'}
-              </button>
+          {showPunch && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+              {punch.status === 'OPEN' ? (
+                <>
+                  <p className="text-xs text-amber-900 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4" /> You are punched in. Remember to punch out before you leave.
+                  </p>
+                  <span className="flex items-center gap-2">
+                    <PunchTimer />
+                    <PunchOutButton onDone={reloadTasks} />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-amber-900 flex items-center gap-1.5">
+                    <CalendarCheck className="w-4 h-4" /> You have not punched in yet today.
+                  </p>
+                  {punch.canPunchIn && <PunchInButton onDone={reloadTasks} label="Punch In" />}
+                </>
+              )}
             </div>
           )}
 

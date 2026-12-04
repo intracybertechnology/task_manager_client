@@ -12,6 +12,7 @@ import MyTasksPage from '../features/employee/MyTasksPage';
 import DailyWorklogPage from '../features/employee/DailyWorklogPage';
 import SubmittedReportsPage from '../features/employee/SubmittedReportsPage';
 import TodayPage from '../features/employee/TodayPage';
+import MyAttendancePage from '../features/employee/MyAttendancePage';
 
 // Manager & Admin Tasks
 import ManagerDashboardPage from '../features/manager/ManagerDashboardPage';
@@ -28,6 +29,7 @@ import AdminAuditLogsPage from '../features/admin/AdminAuditLogsPage';
 import AdminSubmissionTimelinePage from '../features/admin/AdminSubmissionTimelinePage';
 import AdminUserOverviewPage from '../features/admin/AdminUserOverviewPage';
 import AdminAttendancePage from '../features/admin/AdminAttendancePage';
+import AdminAttendanceHistoryPage from '../features/admin/AdminAttendanceHistoryPage';
 import AdminCategoriesPage from '../features/admin/AdminCategoriesPage';
 import RecurringTemplatesPage from '../features/admin/RecurringTemplatesPage';
 import AdminMissedTasksPage from '../features/admin/AdminMissedTasksPage';
@@ -127,6 +129,16 @@ export default function AppRoutes() {
             </ProtectedRoute>
           }
         />
+        {/* Shared by employees and managers, like the Today tab: a person's
+            own punch times are the same page for both. */}
+        <Route
+          path="employee/attendance"
+          element={
+            <ProtectedRoute allowedRoles={['EMPLOYEE', 'MANAGER']}>
+              <MyAttendancePage />
+            </ProtectedRoute>
+          }
+        />
 
         {/* Manager Routes */}
         <Route
@@ -216,6 +228,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute allowedRoles={['ADMIN']}>
               <AdminAttendancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="admin/attendance/history"
+          element={
+            <ProtectedRoute allowedRoles={['ADMIN']}>
+              <AdminAttendanceHistoryPage />
             </ProtectedRoute>
           }
         />
