@@ -41,7 +41,10 @@ export default function ManagerDailyWorklogPage() {
       const [todayReport, cats, tasks, projs, reminderRes] = await Promise.all([
         worklogApi.getTodayDraft(),
         worklogApi.getCategories(),
-        taskApi.M(),
+        // Every open task of mine, for the task picker. Keep this in step with
+        // the employee's worklog page. A wrong name here throws, and because it
+        // sits in this Promise.all the WHOLE page then loads nothing.
+        taskApi.myTasksForPicker(),
         projectApi.list(),
         worklogApi.getReminder(),
       ]);
